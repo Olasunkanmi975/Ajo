@@ -1,5 +1,8 @@
 use soroban_sdk::{contracterror, contractevent, contracttype, Address, Vec};
 
+/// Maximum number of members allowed in a single circle.
+pub const MAX_MEMBERS: u32 = 30;
+
 /// Lifecycle state of a rotating savings circle.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,7 +20,7 @@ pub struct Circle {
     pub creator: Address,
     pub token: Address,
     pub max_members: u32,
-    /// Required contribution per member per round, in token base units.
+    /// Required contribution per non-recipient member per round, in token base units.
     pub contribution: i128,
     /// Required collateral stake locked by each member up front.
     pub stake: i128,
@@ -50,6 +53,7 @@ pub struct RoundInfo {
     pub recipient: Address,
     pub start_time: u64,
     pub end_time: u64,
+    /// Count of non-recipient members who have paid for the current round.
     pub paid_count: u32,
     pub can_settle: bool,
 }
@@ -85,6 +89,9 @@ pub enum AjoError {
     CircleNotCompleted = 14,
     StakeAlreadyWithdrawn = 15,
     ArithmeticOverflow = 16,
+    TooManyMembers = 17,
+    RecipientDoesNotPay = 18,
+    StakeUnderflow = 19,
 }
 
 /// Emitted when a new circle is created.
@@ -125,4 +132,41 @@ pub struct MemberLeft {
     pub member: Address,
     pub stake_refunded: i128,
     pub member_count: u32,
+}
+
+/// Emitted when a non-recipient member pays their contribution for the current round.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Contributed {
+    #[topic]
+    pub circle_id: u64,
+    #[topic]
+    pub round: u32,
+    #[topic]
+    pub member: Address,
+    pub amount: i128,
+}
+
+/// Emitted when a round is settled and the full pot is paid to the round recipient.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoundSettled {
+    #[topic]
+    pub circle_id: u64,
+    #[topic]
+    pub round: u32,
+    pub recipient: Address,
+    pub pot: i128,
+    pub covered_from_stake: u32,
+}
+
+/// Emitted when a member withdraws their remaining stake after circle completion.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StakeWithdrawn {
+    #[topic]
+    pub circle_id: u64,
+    #[topic]
+    pub member: Address,
+    pub amount: i128,
 }

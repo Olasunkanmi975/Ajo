@@ -2,7 +2,7 @@
 
 use soroban_sdk::{Address, Env, IntoVal, Val};
 
-use crate::types::{AjoError, Circle, DataKey, MemberState};
+use crate::types::{AjoError, Circle, DataKey, MemberState, Status};
 
 /// Approximate number of Stellar ledgers per day (~5s per ledger).
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -13,16 +13,38 @@ pub const PERSISTENT_BUMP_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
 /// Extend TTL whenever remaining lifetime drops below ~29 days.
 pub const PERSISTENT_LIFETIME_THRESHOLD: u32 = PERSISTENT_BUMP_AMOUNT - DAY_IN_LEDGERS;
 
-fn extend_instance(env: &Env) {
+pub fn extend_instance(env: &Env) {
     env.storage()
         .instance()
         .extend_ttl(PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+}
+
+fn extend_persistent_if_exists(env: &Env, key: &DataKey) {
+    let persistent = env.storage().persistent();
+    if persistent.has(key) {
+        persistent.extend_ttl(key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+    }
 }
 
 fn write_persistent<V: IntoVal<Env, Val>>(env: &Env, key: &DataKey, value: &V) {
     let persistent = env.storage().persistent();
     persistent.set(key, value);
     persistent.extend_ttl(key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+    extend_instance(env);
+}
+
+/// Extend TTL for a circle, every member entry, active-round paid flags, and the instance.
+pub fn extend_circle_ttl(env: &Env, circle_id: u64, circle: &Circle) {
+    extend_persistent_if_exists(env, &DataKey::Circle(circle_id));
+    for member in circle.members.iter() {
+        extend_persistent_if_exists(env, &DataKey::Member(circle_id, member.clone()));
+        if circle.status == Status::Active {
+            extend_persistent_if_exists(
+                env,
+                &DataKey::Paid(circle_id, circle.current_round, member),
+            );
+        }
+    }
     extend_instance(env);
 }
 
