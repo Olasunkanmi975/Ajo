@@ -1,20 +1,30 @@
 # Ajo
 
+**Live app:** [https://web-peach-zeta-87.vercel.app/](https://web-peach-zeta-87.vercel.app/) · **Contract:** [`CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR`](https://stellar.expert/explorer/testnet/contract/CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR)
+
 Non-custodial rotating savings circles (ajo / esusu / susu) on Stellar Soroban, where locked collateral stakes guarantee every round recipient is paid in full.
 
-## Judge route (3 minutes)
+- **Demo video:** *(link coming soon)*
+- **Screenshots:** *(screenshots coming soon)*
 
-**a) Open the live app** (or run locally in 30 seconds via [Run the web app](#run-the-web-app) below):
-- Live Testnet deployment: deploy from `web/` on Vercel (see [Deploy to Vercel](#deploy-to-vercel)) — pointed at live contract [`CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H`](https://stellar.expert/explorer/testnet/contract/CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H).
+## The problem
 
-**b) Inspect the featured completed circle (no wallet required):**
-1. On **Home**, click **View Circle #1 →** inside the **See it in action** card (or navigate directly to `/circles/1`).
-2. Confirm the page loads real on-chain Testnet data with no browser wallet connected:
+Informal rotating savings circles — known as *ajo*, *esusu*, *susu*, *chama*, or *tanda* — help friends, families, market traders, and community groups pool savings and access lump sums without going through a bank. In practice, every circle runs on fragile personal trust. If the organizer holding the pool disappears, everyone loses their money. If a member collects an early payout and stops paying later rounds, the remaining members absorb the shortfall. Even honest circles regularly break down over disputes about who paid, when a round closed, and how much is still owed.
+
+Ajo removes the trust requirement by moving the rules, escrow, and collateral into a Stellar Soroban smart contract so no organizer holds the funds and every recipient is paid in full automatically.
+
+## Judge route
+
+**a) Open the live app:** [https://web-peach-zeta-87.vercel.app/](https://web-peach-zeta-87.vercel.app/) — connected to live Stellar Testnet contract [`CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR`](https://stellar.expert/explorer/testnet/contract/CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR).
+
+**b) Inspect the featured completed circle (no wallet required, ~1 minute):**
+1. On **Home**, click **See a live example** (or **View Circle #1 →** / open [`/circles/1`](https://web-peach-zeta-87.vercel.app/circles/1) directly).
+2. Confirm the page loads live on-chain Testnet data with no browser wallet connected:
    - Status is **Completed**, `4 / 4` members, `30 XLM` payout per round.
-   - Member `#3` (`demo-3`) shows **Missed: 1** (deliberately skipped Round 2 and was covered from their locked stake); all other members show **Missed: 0**.
-   - Every recipient received the full `30 XLM` pot, all remaining stakes were withdrawn (`Stake left: 0 XLM`), and full transaction links are recorded in [docs/DEMO_RUN.md](docs/DEMO_RUN.md).
+   - Member `#3` (`demo-3`) shows **Missed: 1** (deliberately skipped Round 2 and was covered automatically from their locked stake); all other members show **Missed: 0**.
+   - Every recipient received the full `30 XLM` pot, all remaining stakes were withdrawn (`Stake left: 0 XLM`), and every transaction link is logged in [docs/DEMO_RUN.md](docs/DEMO_RUN.md).
 
-**c) Optional hands-on test (~3 minutes, two Freighter Testnet accounts):**
+**c) Optional hands-on test (~8 minutes, two Freighter Testnet accounts):**
 1. Install [Freighter](https://www.freighter.app/), switch the extension network to **Testnet**, and create two Testnet accounts (Account A and Account B), funding each with the **Friendbot** button inside Freighter. *Expected:* both accounts have `10,000 XLM` on Testnet and the app header shows your connected `G...` address with a green dot.
 2. On **Create**, enter **Members = `2`**, **Contribution = `10` XLM**, select the **"1 min test"** preset (`60s` round, `30s` grace), confirm required stake shows **`10 XLM`**, and click **Create circle on Testnet**. *Expected:* Freighter prompts to sign, a green toast appears with a Stellar Expert tx link, and you land on the new **Open** circle page.
 3. Click **Join circle (lock 10 XLM)** as Account A. *Expected:* Account A appears in Seat `#1` (`1 / 2` members, Status stays **Open**, **Leave & refund 10 XLM** is visible).
@@ -29,31 +39,51 @@ Non-custodial rotating savings circles (ajo / esusu / susu) on Stellar Soroban, 
 ## How it works
 
 1. A group of `N` members (`2` to `30`) agrees on a fixed per-round **contribution**, a **round period**, and a **grace window**.
-2. Every member locks a refundable collateral **stake** up front when joining (`stake >= contribution * (N - 1)`). Once the `N`-th member joins, the circle activates.
-3. Each round, one member is the **recipient** (in join order) and pays nothing for that round. The other `N - 1` members contribute once each, building a pot of `contribution * (N - 1)`.
-4. **The stake guarantee:** Because every member collects once and pays in at most `N - 1` rounds, `contribution * (N - 1)` is the exact maximum any member can ever owe across the entire circle. If anyone misses a round, `settle_round` deducts one contribution from their locked stake after the grace window, so every round's recipient is **always** credited the full pot.
+2. Every member locks a refundable collateral **stake** up front when joining (`stake >= contribution * (N - 1)`). Once the `N`-th member joins, the circle activates and **Round 1** begins.
+3. Each round (Round 1 through Round `N`), one member is the **recipient** (in join order) and pays nothing for that round. The other `N - 1` members contribute once each, building a pot of `contribution * (N - 1)`.
+4. **The stake guarantee:** Because every member collects once and pays in at most `N - 1` rounds, `contribution * (N - 1)` is the exact maximum any member can ever owe across the entire circle. If anyone misses a round, `settle_round` automatically covers their contribution from their locked stake after the grace window, so every round's recipient is **always** credited the full pot.
 5. Anyone can call `settle_round` once either everyone has paid and the round period has ended, or the grace window has elapsed.
 6. Recipients pull their credited payout via `claim_payout` (while `Active` or `Completed`), and once all `N` rounds finish, every member withdraws whatever remains of their stake via `withdraw_stake`.
 
 ## Design decisions and limits
 
-- **Full collateralization (`stake >= contribution * (N - 1)`):** Eliminates insolvency mathematically — even if a member misses every single round, every recipient still receives 100% of the pot. *Trade-off:* higher upfront capital per member. Partial collateral with reputation is planned future work.
+### Design decisions
+- **Full collateralization (`stake >= contribution * (N - 1)`):** Eliminates insolvency mathematically — even if a member misses every single round, every recipient still receives 100% of the pot. *Trade-off:* higher upfront capital per member.
 - **Join-order payouts:** Payout order equals join order (`members: Vec<Address>`), keeping MVP rules transparent and deterministic without on-chain randomness.
 - **Pull payments (`claim_payout`):** `settle_round` credits `MemberState.claimable` instead of pushing tokens directly. If a recipient's account cannot receive transfers (for example, a frozen or revoked Stellar trustline), settlement still advances for everyone else and only that recipient's claim is affected.
-- **Relative round windows:** Each round starts when the previous round settles (`round_start`), preventing rushed circles before `round_end` and preventing late settlements from auto-slashing subsequent rounds.
+- **Relative round windows:** Each round starts when the previous round settles (`round_start`), preventing rushed circles before `round_end` and preventing late settlements from auto-covering subsequent rounds.
 - **Bounded size (`MAX_MEMBERS = 30`):** Keeps worst-case 100%-default settlement loops comfortably within Soroban CPU/memory limits (verified in unit tests).
-- **Covered defaults carry no extra penalty:** When a member misses a round, their stake covers exactly the contribution they would have paid — there is no additional fee or forfeiture beyond the missed payment.
-- **Someone must call `settle_round`:** Soroban contracts do not run cron jobs on their own; any member or third party can trigger settlement once eligible, and the UI surfaces the Settle button whenever `can_settle` is true.
-- **Open circles accept anyone:** Any funded wallet can join an open circle until it fills; invite lists / allowlists are future work.
-- **Testnet only:** Deployed and configured exclusively for Stellar Testnet with native Testnet XLM SAC. No real funds are handled.
+- **90-day persistent TTL policy:** Every contract write extends persistent storage and instance TTL to 90 days whenever fewer than 60 days remain, plus a permissionless `extend_ttl(circle_id)` entrypoint for long-running circles.
+
+### Honest limitations
+- **Covered defaults carry no extra fee:** When a member misses a round, their stake simply pays the exact contribution they would have paid — there is no additional charge beyond the missed contribution.
+- **Someone must call `settle_round`:** Soroban contracts do not run scheduled jobs on their own. Anyone can trigger settlement once a round is eligible, and the UI displays the **Settle round** button whenever `can_settle` is true.
+- **Open circles accept anyone:** Any funded wallet can join an open circle until its seats fill; invite lists are planned future work.
+- **Testnet only:** Deployed and configured exclusively for Stellar Testnet with the native Testnet XLM SAC. No real funds are handled.
+
+## Roadmap
+
+- Partial collateral with a reputation score so trusted repeat savers lock less upfront capital
+- Stablecoin (USDC) circles to avoid XLM price exposure
+- Invite-only circles with creator-managed allowlists
+- Automated keeper service that calls `settle_round` and `extend_ttl`
+- Optional verifiable random payout order
+- Passkey login with sponsored fees *(to be updated after the time-boxed spike)*
 
 ## Deployed Testnet Contract
 
 - **Network**: Stellar Testnet (`Test SDF Network ; September 2015`)
-- **Contract ID**: [`CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H`](https://stellar.expert/explorer/testnet/contract/CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H)
+- **Contract ID**: [`CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR`](https://stellar.expert/explorer/testnet/contract/CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR)
+- **Wasm Hash**: `f11c81ebe6f124725c31080f62d3065d0821fdf7cfdcfa9632c78a9d5d35811f`
 - **Native XLM SAC**: `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
+- **Featured Demo Circle ID**: `1` ([view in live app](https://web-peach-zeta-87.vercel.app/circles/1))
 - **Deployment metadata**: [deployments/testnet.json](deployments/testnet.json)
-- **Verified 4-member on-chain demo run (with covered default)**: [docs/DEMO_RUN.md](docs/DEMO_RUN.md)
+- **Full 28-transaction verified demo run**: [docs/DEMO_RUN.md](docs/DEMO_RUN.md)
+
+### Key sample transactions (Demo Circle #1)
+- **Contribution (Round 1, `demo-2` pays 10 XLM):** [`f9951723a1ec...`](https://stellar.expert/explorer/testnet/tx/f9951723a1ec5c4773ca9c98d667e3a59b5fb73b925cc16dc4f4b75d31436962)
+- **Settlement with covered default (Round 2, `demo-3` skipped, covered from stake, `demo-2` credited full 30 XLM):** [`7a2029cdc939...`](https://stellar.expert/explorer/testnet/tx/7a2029cdc93900d07630783ed97549bf015d0cacf44fc0020cfc6fa765b1b674)
+- **Stake withdrawal (`demo-3` withdraws remaining 20 XLM after 1 covered round):** [`ecc44a0871d2...`](https://stellar.expert/explorer/testnet/tx/ecc44a0871d26f376ec32b6cbf09ff9a66224ba09a073708e6485bdfc9086255)
 
 ## Repository Layout
 
@@ -91,6 +121,8 @@ Verified against official Stellar releases and Stellar Testnet (Protocol 30):
 
 ## Build & Test Contract
 
+The Soroban contract includes **34 unit tests** covering parameter validation, checked arithmetic, balance invariants after every step, relative round windows, pull payments, blocked recipients, 90-day TTL extensions, and a full 30-member all-default stress test.
+
 From the repository root:
 
 ```bash
@@ -107,7 +139,7 @@ Both scripts are cross-platform Node.js ES modules (Windows, macOS, and Linux). 
    ```bash
    npm run deploy:testnet
    ```
-2. Run a full 4-member demo circle on Testnet (10 XLM contribution, 30 XLM stake, with `demo-3` deliberately skipping Round 1 so default protection runs on-chain) and save transaction links + `VITE_DEMO_CIRCLE_ID` to [deployments/testnet-demo-run.json](deployments/testnet-demo-run.json), [docs/DEMO_RUN.md](docs/DEMO_RUN.md), and `web/.env`:
+2. Run a full 4-member demo circle on Testnet (10 XLM contribution, 30 XLM stake, with `demo-3` deliberately skipping Round 2 so default protection runs on-chain) and save transaction links + `VITE_DEMO_CIRCLE_ID` to [deployments/testnet-demo-run.json](deployments/testnet-demo-run.json), [docs/DEMO_RUN.md](docs/DEMO_RUN.md), and `web/.env`:
    ```bash
    npm run demo:testnet
    ```
@@ -130,7 +162,7 @@ From a clean clone:
    VITE_STELLAR_NETWORK=testnet
    VITE_STELLAR_RPC_URL=https://soroban-testnet.stellar.org
    VITE_STELLAR_NETWORK_PASSPHRASE="Test SDF Network ; September 2015"
-   VITE_AJO_CONTRACT_ID=CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H
+   VITE_AJO_CONTRACT_ID=CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR
    VITE_AJO_TOKEN_ID=CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC
    VITE_DEMO_CIRCLE_ID=1
    ```
@@ -161,10 +193,10 @@ From a clean clone:
    - `VITE_STELLAR_NETWORK` = `testnet`
    - `VITE_STELLAR_RPC_URL` = `https://soroban-testnet.stellar.org`
    - `VITE_STELLAR_NETWORK_PASSPHRASE` = `Test SDF Network ; September 2015`
-   - `VITE_AJO_CONTRACT_ID` = `CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H`
+   - `VITE_AJO_CONTRACT_ID` = `CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR`
    - `VITE_AJO_TOKEN_ID` = `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
    - `VITE_DEMO_CIRCLE_ID` = `1`
-   - `VITE_SITE_URL` *(optional)* = your production Vercel URL (used for Open Graph / Twitter preview links; falls back to `VERCEL_PROJECT_PRODUCTION_URL` or `https://ajo-stellar.vercel.app`)
+   - `VITE_SITE_URL` *(optional)* = `https://web-peach-zeta-87.vercel.app` (used for Open Graph / Twitter preview links; falls back to `VERCEL_PROJECT_PRODUCTION_URL`)
 4. **Security rule:** Every `VITE_*` variable is bundled into public browser JavaScript. **Never place a secret key, mnemonic, or sponsor private key in any `VITE_` variable.**
 
 ## License

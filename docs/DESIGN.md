@@ -6,7 +6,8 @@
 2. **Parameterized SEP-41 token**: Every circle takes a `token: Address` parameter (any Stellar Asset Contract or SEP-41 token). Testnet demos use the native XLM SAC (and optionally testnet USDC).
 3. **Deterministic payout order**: Payout order equals join order (`members: Vec<Address>`). No randomness in the MVP.
 4. **Recipient does not pay their own round & exact full collateralization**:
-   - In each round `r`, the round recipient (`members[r]`) does **not** contribute; attempting to call `contribute` as the recipient returns `AjoError::RecipientDoesNotPay`.
+   - In each round (Round 1 through Round `N`), the round recipient (`members[current_round]`) does **not** contribute; attempting to call `contribute` as the recipient returns `AjoError::RecipientDoesNotPay`.
+   - *Round numbering note:* the contract stores and indexes rounds from `0` (`current_round = 0..N-1`), while the UI, CLI output, and documentation display 1-based round numbers (`Round 1..N`).
    - Every other member (`member_count - 1` payers) contributes `contribution`, and the round pot credited to `members[r]` is `contribution * (member_count - 1)`.
    - "All paid" means all non-recipient members have paid. Only non-recipient members who missed the round are covered from their stake.
    - The contract enforces `stake >= contribution * (max_members - 1)`. Because each member is a payer in at most `max_members - 1` rounds across the entire circle, the minimum stake is the **exact maximum** any member can ever owe, guaranteeing every recipient is credited the full pot even if a member misses every single round.
@@ -16,7 +17,7 @@
    - `Circle` stores both `start_time` (fixed activation timestamp) and `round_start` (set to activation time when the circle becomes `Active`, and updated to `env.ledger().timestamp()` each time `settle_round` advances to the next round).
    - Round timing uses checked arithmetic: `round_end = round_start + period_secs`, `grace_end = round_end + grace_secs` (returning `AjoError::ArithmeticOverflow` on overflow).
    - `settle_round` is allowed iff `(all_non_recipients_paid && now >= round_end) || now >= grace_end`.
-   - Because each new round starts when the previous round actually settles, late settlement never auto-slashes future rounds, and requiring `now >= round_end` prevents rushing through all rounds immediately.
+   - Because each new round starts when the previous round actually settles, late settlement never triggers auto-covering on future rounds, and requiring `now >= round_end` prevents rushing through all rounds immediately.
 7. **Pull payments (`claim_payout`)**:
    - `MemberState` tracks `claimable: i128`. `settle_round` performs no token transfer; it credits `pot` to the recipient's `claimable` balance with checked addition.
    - Recipients withdraw their payout via `claim_payout(circle_id, member)` while the circle is `Active` or `Completed` (setting `claimable = 0` before transferring and emitting `PayoutClaimed`).

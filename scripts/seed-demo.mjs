@@ -116,7 +116,7 @@ function buildDemoMarkdown(report) {
   const lines = [
     '# Ajo Testnet Demo Run',
     '',
-    `Verified end-to-end 4-member rotating savings circle on Stellar Testnet with a deliberate missed contribution (\`${SKIP_MEMBER_NAME}\` skipped Round ${SKIP_ROUND}) automatically covered from collateral stake.`,
+    `Verified end-to-end 4-member rotating savings circle on Stellar Testnet with a deliberate missed contribution (\`${SKIP_MEMBER_NAME}\` skipped Round ${SKIP_ROUND + 1}) automatically covered from collateral stake.`,
     '',
     '## Run Summary',
     '',
@@ -250,10 +250,11 @@ async function main() {
       send: 'no',
     }).value;
 
+    const roundNum = round + 1;
     const roundEnd = Number(roundInfo.end_time);
     const graceEnd = roundEnd + graceSecs;
     console.log(
-      `\n4.${round + 1}. Round ${round} (recipient: ${recipient.name}, start=${roundInfo.start_time}, end=${roundEnd}, grace_end=${graceEnd})`
+      `\n4.${roundNum}. Round ${roundNum} (recipient: ${recipient.name}, start=${roundInfo.start_time}, end=${roundEnd}, grace_end=${graceEnd})`
     );
 
     let hasSkip = false;
@@ -264,7 +265,7 @@ async function main() {
       if (round === SKIP_ROUND && payer.name === SKIP_MEMBER_NAME) {
         hasSkip = true;
         console.log(
-          `   [SKIP] ${payer.name} deliberately skips Round ${round} (stake will cover ${formatXlm(CONTRIBUTION_STROOPS)})`
+          `   [SKIP] ${payer.name} deliberately skips Round ${roundNum} (stake will cover ${formatXlm(CONTRIBUTION_STROOPS)})`
         );
         continue;
       }
@@ -280,10 +281,10 @@ async function main() {
         directPaidByMember.get(payer.name) + CONTRIBUTION_STROOPS
       );
       recordStep(
-        `Round ${round}: ${payer.name} contributes ${formatXlm(CONTRIBUTION_STROOPS)}`,
+        `Round ${roundNum}: ${payer.name} contributes ${formatXlm(CONTRIBUTION_STROOPS)}`,
         payer.name,
         contribRes,
-        { round }
+        { round: roundNum }
       );
     }
 
@@ -294,8 +295,8 @@ async function main() {
       circleId,
       targetTs,
       label: hasSkip
-        ? `Round ${round} grace_end (default cover)`
-        : `Round ${round} round_end`,
+        ? `Round ${roundNum} grace_end (default cover)`
+        : `Round ${roundNum} round_end`,
     });
 
     const settleRes = invokeContract({
@@ -305,10 +306,10 @@ async function main() {
       args: ['--circle_id', String(circleId)],
     });
     recordStep(
-      `Round ${round}: settle_round (recipient=${recipient.name}${hasSkip ? ', 1 covered from stake' : ''})`,
+      `Round ${roundNum}: settle_round (recipient=${recipient.name}${hasSkip ? ', 1 covered from stake' : ''})`,
       members[0].name,
       settleRes,
-      { round, recipient: recipient.name, coveredFromStake: hasSkip ? 1 : 0 }
+      { round: roundNum, recipient: recipient.name, coveredFromStake: hasSkip ? 1 : 0 }
     );
   }
 
