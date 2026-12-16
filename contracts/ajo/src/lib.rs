@@ -7,35 +7,19 @@ use soroban_sdk::{contract, contractimpl, token, Address, Env, Vec};
 
 pub use types::{
     AjoError, Circle, CircleCreated, Contributed, DataKey, MemberJoined, MemberLeft, MemberState,
-    RoundInfo, RoundSettled, StakeWithdrawn, Status, MAX_MEMBERS,
+    PayoutClaimed, RoundInfo, RoundSettled, StakeWithdrawn, Status, MAX_MEMBERS,
 };
 
 #[contract]
 pub struct AjoContract;
 
-/// Compute `(round_start, round_end, grace_end)` for `round` using checked arithmetic.
-fn round_bounds(circle: &Circle, round: u32) -> Result<(u64, u64, u64), AjoError> {
-    let round_u64 = u64::from(round);
-    let next_round_u64 = round_u64
-        .checked_add(1)
+/// Compute relative `(round_start, round_end, grace_end)` for the active round
+/// using checked arithmetic.
+fn round_bounds(circle: &Circle) -> Result<(u64, u64, u64), AjoError> {
+    let round_start = circle.round_start;
+    let round_end = round_start
+        .checked_add(circle.period_secs)
         .ok_or(AjoError::ArithmeticOverflow)?;
-
-    let start_offset = round_u64
-        .checked_mul(circle.period_secs)
-        .ok_or(AjoError::ArithmeticOverflow)?;
-    let round_start = circle
-        .start_time
-        .checked_add(start_offset)
-        .ok_or(AjoError::ArithmeticOverflow)?;
-
-    let end_offset = next_round_u64
-        .checked_mul(circle.period_secs)
-        .ok_or(AjoError::ArithmeticOverflow)?;
-    let round_end = circle
-        .start_time
-        .checked_add(end_offset)
-        .ok_or(AjoError::ArithmeticOverflow)?;
-
     let grace_end = round_end
         .checked_add(circle.grace_secs)
         .ok_or(AjoError::ArithmeticOverflow)?;
@@ -44,7 +28,12 @@ fn round_bounds(circle: &Circle, round: u32) -> Result<(u64, u64, u64), AjoError
 }
 
 /// Count non-recipient members who have paid in `round`.
-fn count_non_recipient_paid(env: &Env, circle_id: u64, circle: &Circle, round: u32) -> Result<u32, AjoError> {
+fn count_non_recipient_paid(
+    env: &Env,
+    circle_id: u64,
+    circle: &Circle,
+    round: u32,
+) -> Result<u32, AjoError> {
     let mut paid_count: u32 = 0;
     for i in 0..circle.members.len() {
         if i == round {
@@ -114,6 +103,7 @@ impl AjoContract {
             status: Status::Open,
             members: Vec::new(&env),
             start_time: 0,
+            round_start: 0,
             current_round: 0,
         };
 
@@ -135,7 +125,7 @@ impl AjoContract {
     }
 
     /// Join an open circle by locking the required collateral stake.
-    /// Activates the circle and records `start_time` when the final slot is filled.
+    /// Activates the circle and sets both `start_time` and `round_start` when full.
     pub fn join(env: Env, circle_id: u64, member: Address) -> Result<(), AjoError> {
         member.require_auth();
 
@@ -160,14 +150,17 @@ impl AjoContract {
         let member_count = circle.members.len();
         let activated = member_count == circle.max_members;
         if activated {
+            let now = env.ledger().timestamp();
             circle.status = Status::Active;
-            circle.start_time = env.ledger().timestamp();
+            circle.start_time = now;
+            circle.round_start = now;
         }
 
         let member_state = MemberState {
             stake_left: circle.stake,
             missed: 0,
             stake_withdrawn: false,
+            claimable: 0,
         };
         storage::set_member(&env, circle_id, &member, &member_state);
         storage::set_circle(&env, circle_id, &circle);
@@ -257,7 +250,7 @@ impl AjoContract {
             return Err(AjoError::AlreadyPaid);
         }
 
-        let (_, _, grace_end) = round_bounds(&circle, round)?;
+        let (_, _, grace_end) = round_bounds(&circle)?;
         if env.ledger().timestamp() >= grace_end {
             return Err(AjoError::ContributionWindowClosed);
         }
@@ -279,10 +272,11 @@ impl AjoContract {
         Ok(())
     }
 
-    /// Permissionlessly settle the current round once either all non-recipient
-    /// members have paid or the grace window has elapsed (`now >= round_end + grace`).
-    /// Non-payers (excluding the recipient) have their contribution deducted from
-    /// their collateral stake, and the recipient receives `contribution * (N - 1)`.
+    /// Permissionlessly settle the current round iff
+    /// `(all non-recipients paid && now >= round_end) || now >= grace_end`.
+    /// Covers unpaid non-recipients from their stake, credits `pot = contribution * (N - 1)`
+    /// to the recipient's `claimable` balance (pull payment), and advances the round
+    /// with a relative `round_start = now`.
     pub fn settle_round(env: Env, circle_id: u64) -> Result<(), AjoError> {
         let mut circle = storage::get_circle(&env, circle_id).ok_or(AjoError::CircleNotFound)?;
         if circle.status != Status::Active {
@@ -299,12 +293,13 @@ impl AjoContract {
             .checked_sub(1)
             .ok_or(AjoError::ArithmeticOverflow)?;
 
-        let (_, _, grace_end) = round_bounds(&circle, round)?;
+        let (_, round_end, grace_end) = round_bounds(&circle)?;
+        let now = env.ledger().timestamp();
         let paid_count = count_non_recipient_paid(&env, circle_id, &circle, round)?;
         let all_paid = paid_count == required_payers;
-        let grace_elapsed = env.ledger().timestamp() >= grace_end;
+        let can_settle = (all_paid && now >= round_end) || now >= grace_end;
 
-        if !all_paid && !grace_elapsed {
+        if !can_settle {
             return Err(AjoError::RoundNotSettleable);
         }
 
@@ -342,16 +337,25 @@ impl AjoContract {
             }
         }
 
-        // Advance round and transition to Completed after the final round before transfer.
+        // Pull payment: credit the pot to the recipient's claimable balance instead
+        // of pushing tokens during settlement, so an unreceivable recipient cannot DoS the circle.
+        let mut recipient_state =
+            storage::get_member(&env, circle_id, &recipient).ok_or(AjoError::NotMember)?;
+        recipient_state.claimable = recipient_state
+            .claimable
+            .checked_add(pot)
+            .ok_or(AjoError::ArithmeticOverflow)?;
+        storage::set_member(&env, circle_id, &recipient, &recipient_state);
+
+        // Advance round with relative round_start = now, or complete after the final round.
         let next_round = round.checked_add(1).ok_or(AjoError::ArithmeticOverflow)?;
         circle.current_round = next_round;
         if next_round >= member_count {
             circle.status = Status::Completed;
+        } else {
+            circle.round_start = now;
         }
         storage::set_circle(&env, circle_id, &circle);
-
-        let token_client = token::Client::new(&env, &circle.token);
-        token_client.transfer(&env.current_contract_address(), &recipient, &pot);
 
         RoundSettled {
             circle_id,
@@ -363,6 +367,39 @@ impl AjoContract {
         .publish(&env);
 
         Ok(())
+    }
+
+    /// Claim credited round payouts while the circle is `Active` or `Completed`.
+    /// Resets `claimable = 0` before transferring tokens.
+    pub fn claim_payout(env: Env, circle_id: u64, member: Address) -> Result<i128, AjoError> {
+        member.require_auth();
+
+        let circle = storage::get_circle(&env, circle_id).ok_or(AjoError::CircleNotFound)?;
+        if circle.status == Status::Open {
+            return Err(AjoError::CircleNotActive);
+        }
+
+        let mut state =
+            storage::get_member(&env, circle_id, &member).ok_or(AjoError::NotMember)?;
+        if state.claimable <= 0 {
+            return Err(AjoError::NothingToClaim);
+        }
+
+        let amount = state.claimable;
+        state.claimable = 0;
+        storage::set_member(&env, circle_id, &member, &state);
+
+        let token_client = token::Client::new(&env, &circle.token);
+        token_client.transfer(&env.current_contract_address(), &member, &amount);
+
+        PayoutClaimed {
+            circle_id,
+            member,
+            amount,
+        }
+        .publish(&env);
+
+        Ok(amount)
     }
 
     /// Withdraw remaining collateral stake once the circle is `Completed`.
@@ -419,7 +456,7 @@ impl AjoContract {
         storage::get_circle(&env, circle_id).ok_or(AjoError::CircleNotFound)
     }
 
-    /// Return a member's collateral and default state within a circle.
+    /// Return a member's collateral, default, and claimable payout state within a circle.
     pub fn get_member(
         env: Env,
         circle_id: u64,
@@ -448,14 +485,15 @@ impl AjoContract {
             .members
             .get(round)
             .ok_or(AjoError::CircleNotActive)?;
-        let (start_time, end_time, grace_end) = round_bounds(&circle, round)?;
+        let (start_time, end_time, grace_end) = round_bounds(&circle)?;
         let paid_count = count_non_recipient_paid(&env, circle_id, &circle, round)?;
         let required_payers = circle
             .members
             .len()
             .checked_sub(1)
             .ok_or(AjoError::ArithmeticOverflow)?;
-        let can_settle = paid_count == required_payers || env.ledger().timestamp() >= grace_end;
+        let now = env.ledger().timestamp();
+        let can_settle = (paid_count == required_payers && now >= end_time) || now >= grace_end;
 
         Ok(RoundInfo {
             round,

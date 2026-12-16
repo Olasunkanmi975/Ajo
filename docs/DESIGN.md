@@ -7,16 +7,25 @@
 3. **Deterministic payout order**: Payout order equals join order (`members: Vec<Address>`). No randomness in the MVP.
 4. **Recipient does not pay their own round & exact full collateralization**:
    - In each round `r`, the round recipient (`members[r]`) does **not** contribute; attempting to call `contribute` as the recipient returns `AjoError::RecipientDoesNotPay`.
-   - Every other member (`member_count - 1` payers) contributes `contribution`, and the round pot paid to `members[r]` is `contribution * (member_count - 1)`.
+   - Every other member (`member_count - 1` payers) contributes `contribution`, and the round pot credited to `members[r]` is `contribution * (member_count - 1)`.
    - "All paid" means all non-recipient members have paid. Only non-recipient members who missed the round are covered from their stake.
-   - The contract enforces `stake >= contribution * (max_members - 1)`. Because each member is a payer in at most `max_members - 1` rounds across the entire circle, the minimum stake is the **exact maximum** any member can ever owe, guaranteeing every recipient receives the full pot even if a member misses every single round.
+   - The contract enforces `stake >= contribution * (max_members - 1)`. Because each member is a payer in at most `max_members - 1` rounds across the entire circle, the minimum stake is the **exact maximum** any member can ever owe, guaranteeing every recipient is credited the full pot even if a member misses every single round.
    - *Trade-off*: Full collateral increases the upfront capital requirement per member. Partial collateralization backed by reputation is deferred to future work.
 5. **Bounded circle size (`MAX_MEMBERS = 30`)**: `create_circle` rejects `max_members > 30` with `AjoError::TooManyMembers` so settlement and TTL loops stay bounded well within Soroban execution limits.
-6. **Checked round timing arithmetic**: Round start, round end (`start_time + (round + 1) * period_secs`), and grace deadline (`round_end + grace_secs`) are computed using checked `u64` arithmetic and return `AjoError::ArithmeticOverflow` on overflow.
-7. **Permissionless settlement & TTL maintenance**:
-   - Any caller may invoke `settle_round(circle_id)` once all non-recipient members have paid or `now >= round_end + grace_secs`.
-   - Any caller may invoke `extend_ttl(circle_id)` to bump the persistent TTL of the circle entry, every member entry, and the contract instance.
-8. **Off-contract fee sponsorship**: Transaction fee sponsorship is handled off-contract via fee-bump transactions or smart-account relayers, keeping the contract logic independent of wallet UX.
+6. **Relative round windows (anti-rush & late-settlement safe)**:
+   - `Circle` stores both `start_time` (fixed activation timestamp) and `round_start` (set to activation time when the circle becomes `Active`, and updated to `env.ledger().timestamp()` each time `settle_round` advances to the next round).
+   - Round timing uses checked arithmetic: `round_end = round_start + period_secs`, `grace_end = round_end + grace_secs` (returning `AjoError::ArithmeticOverflow` on overflow).
+   - `settle_round` is allowed iff `(all_non_recipients_paid && now >= round_end) || now >= grace_end`.
+   - Because each new round starts when the previous round actually settles, late settlement never auto-slashes future rounds, and requiring `now >= round_end` prevents rushing through all rounds immediately.
+7. **Pull payments (`claim_payout`)**:
+   - `MemberState` tracks `claimable: i128`. `settle_round` performs no token transfer; it credits `pot` to the recipient's `claimable` balance with checked addition.
+   - Recipients withdraw their payout via `claim_payout(circle_id, member)` while the circle is `Active` or `Completed` (setting `claimable = 0` before transferring and emitting `PayoutClaimed`).
+   - This prevents a recipient whose account cannot receive tokens (e.g., revoked/frozen trustline) from blocking `settle_round` for the rest of the circle.
+   - Contract token balance invariant for a circle: `sum(stake_left) + current_round_contributions + sum(claimable)`.
+8. **Permissionless settlement & TTL maintenance**:
+   - Any caller may invoke `settle_round(circle_id)` once settlement conditions are met.
+   - Any caller may invoke `extend_ttl(circle_id)` to bump the persistent TTL of the circle entry, every member entry, active-round paid flags, and the contract instance.
+9. **Off-contract fee sponsorship**: Transaction fee sponsorship is handled off-contract via fee-bump transactions or smart-account relayers, keeping the contract logic independent of wallet UX.
 
 ## Toolchain & Protocol Pins (2026-12-16)
 

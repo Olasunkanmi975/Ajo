@@ -31,11 +31,13 @@ pub struct Circle {
     pub members: Vec<Address>,
     /// Ledger timestamp when the final member joins and the circle activates.
     pub start_time: u64,
+    /// Ledger timestamp when the current round started (activation time or previous settle time).
+    pub round_start: u64,
     /// 0-indexed active round number.
     pub current_round: u32,
 }
 
-/// Per-member collateral and default tracking within a circle.
+/// Per-member collateral, default, and pull-payment tracking within a circle.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberState {
@@ -43,6 +45,8 @@ pub struct MemberState {
     /// Number of missed rounds covered from this member's stake.
     pub missed: u32,
     pub stake_withdrawn: bool,
+    /// Unclaimed pot payout credited when this member's round settled.
+    pub claimable: i128,
 }
 
 /// Read-only summary of the currently active round of a circle.
@@ -92,6 +96,7 @@ pub enum AjoError {
     TooManyMembers = 17,
     RecipientDoesNotPay = 18,
     StakeUnderflow = 19,
+    NothingToClaim = 20,
 }
 
 /// Emitted when a new circle is created.
@@ -147,7 +152,7 @@ pub struct Contributed {
     pub amount: i128,
 }
 
-/// Emitted when a round is settled and the full pot is paid to the round recipient.
+/// Emitted when a round is settled and the full pot is credited to the round recipient.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RoundSettled {
@@ -158,6 +163,17 @@ pub struct RoundSettled {
     pub recipient: Address,
     pub pot: i128,
     pub covered_from_stake: u32,
+}
+
+/// Emitted when a recipient claims their credited payout.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayoutClaimed {
+    #[topic]
+    pub circle_id: u64,
+    #[topic]
+    pub member: Address,
+    pub amount: i128,
 }
 
 /// Emitted when a member withdraws their remaining stake after circle completion.

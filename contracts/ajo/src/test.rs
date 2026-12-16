@@ -3,7 +3,7 @@
 use soroban_sdk::{
     testutils::{
         storage::{Instance as _, Persistent as _},
-        Address as _, Events, Ledger,
+        Address as _, Events, IssuerFlags, Ledger,
     },
     token::{Client as TokenClient, StellarAssetClient},
     Address, Env, Event, IntoVal, TryFromVal, Val, Vec,
@@ -11,8 +11,8 @@ use soroban_sdk::{
 
 use crate::{
     storage, AjoContract, AjoContractClient, AjoError, Circle, CircleCreated, Contributed, DataKey,
-    MemberJoined, MemberLeft, MemberState, RoundInfo, RoundSettled, StakeWithdrawn, Status,
-    MAX_MEMBERS,
+    MemberJoined, MemberLeft, MemberState, PayoutClaimed, RoundInfo, RoundSettled, StakeWithdrawn,
+    Status, MAX_MEMBERS,
 };
 
 struct TestFixture<'a> {
@@ -33,6 +33,7 @@ fn setup() -> TestFixture<'static> {
 
     let admin = Address::generate(&env);
     let token_contract = env.register_stellar_asset_contract_v2(admin);
+    token_contract.issuer().set_flag(IssuerFlags::RevocableFlag);
     let token_id = token_contract.address();
     let token = TokenClient::new(&env, &token_id);
     let token_admin = StellarAssetClient::new(&env, &token_id);
@@ -56,8 +57,7 @@ fn mint_member(f: &TestFixture, amount: i128) -> Address {
 }
 
 /// Assert Invariant 2: the contract token balance for a single-circle fixture equals
-/// the sum of every member's remaining `stake_left` plus contributions currently held
-/// for the active round (paid by non-recipients).
+/// remaining stakes + contributions held for the current round + unclaimed payouts.
 fn assert_circle_balance_invariant(f: &TestFixture, circle_id: u64) {
     let circle = f.client.get_circle(&circle_id);
     let mut expected: i128 = 0;
@@ -66,7 +66,9 @@ fn assert_circle_balance_invariant(f: &TestFixture, circle_id: u64) {
         let member = circle.members.get(i).unwrap();
         let state = f.client.get_member(&circle_id, &member);
         assert!(state.stake_left >= 0);
+        assert!(state.claimable >= 0);
         expected += state.stake_left;
+        expected += state.claimable;
 
         if circle.status == Status::Active
             && i != circle.current_round
@@ -101,6 +103,7 @@ fn contract_types_roundtrip_via_scval() {
         status: Status::Open,
         members,
         start_time: 0,
+        round_start: 0,
         current_round: 0,
     };
 
@@ -111,6 +114,7 @@ fn contract_types_roundtrip_via_scval() {
         stake_left: 30_000_000,
         missed: 0,
         stake_withdrawn: false,
+        claimable: 0,
     };
     let member_val: Val = member_state.clone().into_val(&env);
     assert_eq!(
@@ -160,7 +164,6 @@ fn create_circle_succeeds_and_does_not_auto_join_creator() {
     );
     assert_eq!(id1, 1);
 
-    // Exact CircleCreated event emitted by the create_circle invocation.
     let expected_event = CircleCreated {
         circle_id: id1,
         creator: creator.clone(),
@@ -191,9 +194,9 @@ fn create_circle_succeeds_and_does_not_auto_join_creator() {
     assert_eq!(circle.status, Status::Open);
     assert_eq!(circle.members.len(), 0);
     assert_eq!(circle.start_time, 0);
+    assert_eq!(circle.round_start, 0);
     assert_eq!(circle.current_round, 0);
 
-    // Creator is not auto-joined.
     assert_eq!(
         f.client.try_get_member(&id1, &creator),
         Err(Ok(AjoError::NotMember))
@@ -201,7 +204,6 @@ fn create_circle_succeeds_and_does_not_auto_join_creator() {
     assert!(!f.client.has_paid(&id1, &0, &creator));
     assert_eq!(f.token.balance(&f.contract_id), 0);
 
-    // Second circle gets monotonic ID 2; stake above minimum is also accepted.
     let id2 = f.client.create_circle(
         &creator,
         &f.token_id,
@@ -265,7 +267,6 @@ fn create_circle_rejects_too_many_members_and_accepts_max_members() {
         Err(Ok(AjoError::TooManyMembers))
     );
 
-    // Exact MAX_MEMBERS boundary succeeds.
     let id = f.client.create_circle(
         &creator,
         &f.token_id,
@@ -327,7 +328,6 @@ fn create_circle_rejects_stake_below_minimum() {
     let f = setup();
     let creator = Address::generate(&f.env);
 
-    // 4 members, contribution 10_000_000 => minimum stake is 30_000_000.
     assert_eq!(
         f.client.try_create_circle(
             &creator,
@@ -381,11 +381,11 @@ fn create_circle_rejects_stake_calculation_overflow() {
 }
 
 #[test]
-fn join_until_full_activates_circle_and_sets_start_time() {
+fn join_until_full_activates_circle_and_sets_start_time_and_round_start() {
     let f = setup();
     let creator = Address::generate(&f.env);
     let contribution: i128 = 10_000_000;
-    let stake: i128 = 20_000_000; // 3 members => min stake = 2 * contribution
+    let stake: i128 = 20_000_000;
 
     let id = f.client.create_circle(
         &creator,
@@ -406,6 +406,7 @@ fn join_until_full_activates_circle_and_sets_start_time() {
     let c1 = f.client.get_circle(&id);
     assert_eq!(c1.status, Status::Open);
     assert_eq!(c1.start_time, 0);
+    assert_eq!(c1.round_start, 0);
     assert_eq!(c1.members.len(), 1);
     assert_eq!(f.token.balance(&f.contract_id), stake);
     assert_eq!(f.token.balance(&m1), 30_000_000);
@@ -415,14 +416,13 @@ fn join_until_full_activates_circle_and_sets_start_time() {
     let c2 = f.client.get_circle(&id);
     assert_eq!(c2.status, Status::Open);
     assert_eq!(c2.start_time, 0);
+    assert_eq!(c2.round_start, 0);
     assert_eq!(c2.members.len(), 2);
     assert_eq!(f.token.balance(&f.contract_id), 2 * stake);
 
-    // Final member fills the circle and sets start_time to the current ledger timestamp.
     f.env.ledger().set_timestamp(1_700_000_123);
     f.client.join(&id, &m3);
 
-    // Exact MemberJoined event emitted for the activating join.
     let expected_join_event = MemberJoined {
         circle_id: id,
         member: m3.clone(),
@@ -442,6 +442,7 @@ fn join_until_full_activates_circle_and_sets_start_time() {
     let c3 = f.client.get_circle(&id);
     assert_eq!(c3.status, Status::Active);
     assert_eq!(c3.start_time, 1_700_000_123);
+    assert_eq!(c3.round_start, 1_700_000_123);
     assert_eq!(c3.members.len(), 3);
     assert_eq!(c3.members.get(0), Some(m1.clone()));
     assert_eq!(c3.members.get(1), Some(m2.clone()));
@@ -456,6 +457,7 @@ fn join_until_full_activates_circle_and_sets_start_time() {
                 stake_left: stake,
                 missed: 0,
                 stake_withdrawn: false,
+                claimable: 0,
             }
         );
     }
@@ -497,12 +499,10 @@ fn join_twice_fails() {
     let m1 = mint_member(&f, 100_000_000);
     f.client.join(&id, &m1);
 
-    // Joining twice while Open fails with AlreadyMember.
     assert_eq!(f.client.try_join(&id, &m1), Err(Ok(AjoError::AlreadyMember)));
     assert_eq!(f.token.balance(&m1), 80_000_000);
     assert_eq!(f.token.balance(&f.contract_id), stake);
 
-    // Fill the circle, then verify joining again while Active also fails with AlreadyMember.
     let m2 = mint_member(&f, stake);
     let m3 = mint_member(&f, stake);
     f.client.join(&id, &m2);
@@ -525,13 +525,12 @@ fn join_failed_transfer_leaves_no_partial_state() {
 
     f.client.join(&id, &m1);
 
-    // Attempting to join without enough balance causes the token transfer to fail.
     assert!(f.client.try_join(&id, &underfunded).is_err());
 
-    // Verify all state changes were rolled back cleanly.
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, Status::Open);
     assert_eq!(circle.start_time, 0);
+    assert_eq!(circle.round_start, 0);
     assert_eq!(circle.members.len(), 1);
     assert_eq!(circle.members.get(0), Some(m1));
     assert_eq!(
@@ -562,16 +561,13 @@ fn leave_refunds_stake_exactly_and_preserves_order() {
     f.client.join(&id, &carol);
     assert_eq!(f.token.balance(&f.contract_id), 3 * stake);
 
-    // Non-member cannot leave.
     assert_eq!(
         f.client.try_leave(&id, &outsider),
         Err(Ok(AjoError::NotMember))
     );
 
-    // Bob leaves: gets full stake back and remaining order is [alice, carol].
     f.client.leave(&id, &bob);
 
-    // Exact MemberLeft event emitted by the leave invocation.
     let expected_leave_event = MemberLeft {
         circle_id: id,
         member: bob.clone(),
@@ -600,10 +596,8 @@ fn leave_refunds_stake_exactly_and_preserves_order() {
     assert_eq!(circle.members.get(0), Some(alice));
     assert_eq!(circle.members.get(1), Some(carol));
 
-    // Leaving twice fails.
     assert_eq!(f.client.try_leave(&id, &bob), Err(Ok(AjoError::NotMember)));
 
-    // Bob can re-join while the circle is still Open.
     f.client.join(&id, &bob);
     assert_eq!(f.token.balance(&bob), 10_000_000);
     assert_eq!(f.token.balance(&f.contract_id), 3 * stake);
@@ -686,7 +680,6 @@ fn contract_token_balance_matches_expected_totals_across_joins_and_leaves() {
     expected_balance -= stake_b;
     assert_eq!(f.token.balance(&f.contract_id), expected_balance);
 
-    // Circle A has 2 members (u2, u3), Circle B has 1 member (u1).
     assert_eq!(expected_balance, 2 * stake_a + stake_b);
     assert_eq!(f.token.balance(&f.contract_id), 2 * stake_a + stake_b);
     assert_eq!(f.token.balance(&u1), 100_000_000 - stake_b);
@@ -760,7 +753,7 @@ fn happy_path_four_members_checks_balance_invariant_after_every_step() {
     let f = setup();
     let creator = Address::generate(&f.env);
     let contribution: i128 = 10_000_000;
-    let stake: i128 = 30_000_000; // 4 members => min stake = 3 * contribution
+    let stake: i128 = 30_000_000;
     let pot: i128 = 3 * contribution;
     let period_secs: u64 = 86_400;
     let grace_secs: u64 = 3_600;
@@ -794,11 +787,12 @@ fn happy_path_four_members_checks_balance_invariant_after_every_step() {
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, Status::Active);
     assert_eq!(circle.start_time, start_ts);
+    assert_eq!(circle.round_start, start_ts);
 
+    let mut current_round_start = start_ts;
     for round in 0..4u32 {
         let recipient = &members[round as usize];
-        let expected_start = start_ts + u64::from(round) * period_secs;
-        let expected_end = start_ts + u64::from(round + 1) * period_secs;
+        let expected_end = current_round_start + period_secs;
 
         let info0 = f.client.get_round_info(&id);
         assert_eq!(
@@ -806,14 +800,14 @@ fn happy_path_four_members_checks_balance_invariant_after_every_step() {
             RoundInfo {
                 round,
                 recipient: recipient.clone(),
-                start_time: expected_start,
+                start_time: current_round_start,
                 end_time: expected_end,
                 paid_count: 0,
                 can_settle: false,
             }
         );
 
-        f.env.ledger().set_timestamp(expected_start + 100);
+        f.env.ledger().set_timestamp(current_round_start + 100);
 
         let mut paid_so_far: u32 = 0;
         for (idx, m) in members.iter().enumerate() {
@@ -841,12 +835,17 @@ fn happy_path_four_members_checks_balance_invariant_after_every_step() {
             assert!(f.client.has_paid(&id, &round, m));
             assert_circle_balance_invariant(&f, id);
 
+            // Even once all 3 non-recipients have paid, can_settle is still false before round_end.
             let info = f.client.get_round_info(&id);
             assert_eq!(info.paid_count, paid_so_far);
-            assert_eq!(info.can_settle, paid_so_far == 3);
+            assert!(!info.can_settle);
         }
 
-        let recipient_before = f.token.balance(recipient);
+        // Advance to round_end: now settleable.
+        f.env.ledger().set_timestamp(expected_end);
+        assert!(f.client.get_round_info(&id).can_settle);
+
+        let recipient_bal_before = f.token.balance(recipient);
         f.client.settle_round(&id);
 
         let expected_settle_event = RoundSettled {
@@ -864,11 +863,35 @@ fn happy_path_four_members_checks_balance_invariant_after_every_step() {
                 .events(),
             &[expected_settle_event.to_xdr(&f.env, &f.contract_id)]
         );
-        // Settle is permissionless (no auth required).
         assert!(f.env.auths().is_empty());
 
-        assert_eq!(f.token.balance(recipient), recipient_before + pot);
+        // Pull payment: token balance did not move yet; pot is credited to claimable.
+        assert_eq!(f.token.balance(recipient), recipient_bal_before);
+        assert_eq!(f.client.get_member(&id, recipient).claimable, pot);
         assert_circle_balance_invariant(&f, id);
+
+        // Recipient claims payout (rounds 0..2 while Active, round 3 while Completed).
+        let claimed = f.client.claim_payout(&id, recipient);
+        assert_eq!(claimed, pot);
+
+        let expected_claim_event = PayoutClaimed {
+            circle_id: id,
+            member: recipient.clone(),
+            amount: pot,
+        };
+        assert_eq!(
+            f.env
+                .events()
+                .all()
+                .filter_by_contract(&f.contract_id)
+                .events(),
+            &[expected_claim_event.to_xdr(&f.env, &f.contract_id)]
+        );
+        assert_eq!(f.token.balance(recipient), recipient_bal_before + pot);
+        assert_eq!(f.client.get_member(&id, recipient).claimable, 0);
+        assert_circle_balance_invariant(&f, id);
+
+        current_round_start = expected_end;
     }
 
     let completed = f.client.get_circle(&id);
@@ -887,7 +910,6 @@ fn happy_path_four_members_checks_balance_invariant_after_every_step() {
         Err(Ok(AjoError::CircleNotActive))
     );
 
-    // Every member withdraws their full stake; check invariant after every withdrawal.
     for m in &members {
         let withdrawn = f.client.withdraw_stake(&id, m);
         assert_eq!(withdrawn, stake);
@@ -909,16 +931,386 @@ fn happy_path_four_members_checks_balance_invariant_after_every_step() {
         let m_state = f.client.get_member(&id, m);
         assert_eq!(m_state.stake_left, 0);
         assert_eq!(m_state.missed, 0);
+        assert_eq!(m_state.claimable, 0);
         assert!(m_state.stake_withdrawn);
         assert_circle_balance_invariant(&f, id);
     }
 
-    // After full completion and all withdrawals, contract balance is exactly 0
-    // and every member ends up with their exact starting balance.
     assert_eq!(f.token.balance(&f.contract_id), 0);
     for m in &members {
         assert_eq!(f.token.balance(m), initial_bal);
     }
+}
+
+#[test]
+fn settle_round_fails_before_round_end_even_when_all_paid_and_succeeds_at_round_end() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+    let contribution: i128 = 10_000_000;
+    let stake: i128 = 20_000_000;
+    let period_secs: u64 = 1_000;
+    let grace_secs: u64 = 200;
+    let start_ts: u64 = 10_000;
+
+    let id = f.client.create_circle(
+        &creator,
+        &f.token_id,
+        &3,
+        &contribution,
+        &stake,
+        &period_secs,
+        &grace_secs,
+    );
+
+    let m0 = mint_member(&f, 100_000_000);
+    let m1 = mint_member(&f, 100_000_000);
+    let m2 = mint_member(&f, 100_000_000);
+
+    f.env.ledger().set_timestamp(start_ts);
+    f.client.join(&id, &m0);
+    f.client.join(&id, &m1);
+    f.client.join(&id, &m2);
+
+    // Both non-recipients pay immediately.
+    f.client.contribute(&id, &m1);
+    f.client.contribute(&id, &m2);
+
+    // Still before round_end (11_000): must fail even though everyone paid.
+    f.env.ledger().set_timestamp(10_999);
+    let info_before = f.client.get_round_info(&id);
+    assert_eq!(info_before.paid_count, 2);
+    assert!(!info_before.can_settle);
+    assert_eq!(
+        f.client.try_settle_round(&id),
+        Err(Ok(AjoError::RoundNotSettleable))
+    );
+
+    // Exactly at round_end (11_000): succeeds because all non-recipients paid.
+    f.env.ledger().set_timestamp(11_000);
+    assert!(f.client.get_round_info(&id).can_settle);
+    f.client.settle_round(&id);
+    assert!(f.env.auths().is_empty());
+    assert_eq!(f.client.get_circle(&id).current_round, 1);
+
+    // Round 1 (round_start = 11_000, round_end = 12_000, grace_end = 12_200): only 1 of 2 pays.
+    f.client.contribute(&id, &m0);
+
+    // At round_end (12_000) and grace_end - 1 (12_199): still fails because not everyone paid.
+    f.env.ledger().set_timestamp(12_000);
+    assert!(!f.client.get_round_info(&id).can_settle);
+    assert_eq!(
+        f.client.try_settle_round(&id),
+        Err(Ok(AjoError::RoundNotSettleable))
+    );
+    f.env.ledger().set_timestamp(12_199);
+    assert!(!f.client.get_round_info(&id).can_settle);
+    assert_eq!(
+        f.client.try_settle_round(&id),
+        Err(Ok(AjoError::RoundNotSettleable))
+    );
+
+    // At grace_end (12_200): succeeds and covers m2 from stake.
+    f.env.ledger().set_timestamp(12_200);
+    assert!(f.client.get_round_info(&id).can_settle);
+    f.client.settle_round(&id);
+    assert_eq!(f.client.get_circle(&id).current_round, 2);
+    assert_eq!(f.client.get_member(&id, &m2).missed, 1);
+}
+
+#[test]
+fn late_settlement_is_harmless_and_next_round_accepts_contributions_without_slashing() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+    let contribution: i128 = 10_000_000;
+    let stake: i128 = 20_000_000;
+    let period_secs: u64 = 1_000;
+    let grace_secs: u64 = 200;
+    let start_ts: u64 = 10_000;
+
+    let id = f.client.create_circle(
+        &creator,
+        &f.token_id,
+        &3,
+        &contribution,
+        &stake,
+        &period_secs,
+        &grace_secs,
+    );
+
+    let m0 = mint_member(&f, 100_000_000);
+    let m1 = mint_member(&f, 100_000_000);
+    let m2 = mint_member(&f, 100_000_000);
+
+    f.env.ledger().set_timestamp(start_ts);
+    f.client.join(&id, &m0);
+    f.client.join(&id, &m1);
+    f.client.join(&id, &m2);
+
+    // Round 0: all non-recipients pay on time.
+    f.env.ledger().set_timestamp(10_500);
+    f.client.contribute(&id, &m1);
+    f.client.contribute(&id, &m2);
+
+    // Wait WAY past where round 1's old fixed calendar window (11_000..12_200) would have ended.
+    let late_settle_ts: u64 = 50_000;
+    f.env.ledger().set_timestamp(late_settle_ts);
+    f.client.settle_round(&id);
+
+    let circle = f.client.get_circle(&id);
+    assert_eq!(circle.start_time, start_ts);
+    assert_eq!(circle.round_start, late_settle_ts);
+    assert_eq!(circle.current_round, 1);
+
+    // Round 1 window is now [50_000, 51_000] with grace until 51_200.
+    let info1 = f.client.get_round_info(&id);
+    assert_eq!(
+        info1,
+        RoundInfo {
+            round: 1,
+            recipient: m1.clone(),
+            start_time: 50_000,
+            end_time: 51_000,
+            paid_count: 0,
+            can_settle: false,
+        }
+    );
+
+    // Round 1 accepts contributions normally; nobody is auto-covered.
+    f.env.ledger().set_timestamp(50_500);
+    f.client.contribute(&id, &m0);
+    f.client.contribute(&id, &m2);
+
+    f.env.ledger().set_timestamp(51_000);
+    f.client.settle_round(&id);
+
+    for m in [&m0, &m1, &m2] {
+        let state = f.client.get_member(&id, m);
+        assert_eq!(state.missed, 0);
+        assert_eq!(state.stake_left, stake);
+    }
+    assert_circle_balance_invariant(&f, id);
+}
+
+#[test]
+fn circle_cannot_be_rushed_after_settling_round_zero() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+    let contribution: i128 = 10_000_000;
+    let stake: i128 = 20_000_000;
+    let period_secs: u64 = 1_000;
+    let grace_secs: u64 = 200;
+
+    let id = f.client.create_circle(
+        &creator,
+        &f.token_id,
+        &3,
+        &contribution,
+        &stake,
+        &period_secs,
+        &grace_secs,
+    );
+
+    let m0 = mint_member(&f, 100_000_000);
+    let m1 = mint_member(&f, 100_000_000);
+    let m2 = mint_member(&f, 100_000_000);
+
+    f.env.ledger().set_timestamp(10_000);
+    f.client.join(&id, &m0);
+    f.client.join(&id, &m1);
+    f.client.join(&id, &m2);
+
+    // Round 0 paid and settled at t = 11_000.
+    f.client.contribute(&id, &m1);
+    f.client.contribute(&id, &m2);
+    f.env.ledger().set_timestamp(11_000);
+    f.client.settle_round(&id);
+
+    // Round 1 starts at 11_000, so its new round_end is 12_000.
+    f.env.ledger().set_timestamp(11_001);
+    f.client.contribute(&id, &m0);
+    f.client.contribute(&id, &m2);
+
+    // Attempting to rush round 1 settlement before 12_000 fails.
+    assert_eq!(
+        f.client.try_settle_round(&id),
+        Err(Ok(AjoError::RoundNotSettleable))
+    );
+    f.env.ledger().set_timestamp(11_999);
+    assert_eq!(
+        f.client.try_settle_round(&id),
+        Err(Ok(AjoError::RoundNotSettleable))
+    );
+
+    // At 12_000, settlement succeeds.
+    f.env.ledger().set_timestamp(12_000);
+    f.client.settle_round(&id);
+    assert_eq!(f.client.get_circle(&id).current_round, 2);
+}
+
+#[test]
+fn blocked_recipient_does_not_block_settlement_and_only_their_claim_fails() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+    let contribution: i128 = 10_000_000;
+    let stake: i128 = 20_000_000;
+    let pot: i128 = 2 * contribution;
+    let period_secs: u64 = 1_000;
+    let grace_secs: u64 = 200;
+
+    let id = f.client.create_circle(
+        &creator,
+        &f.token_id,
+        &3,
+        &contribution,
+        &stake,
+        &period_secs,
+        &grace_secs,
+    );
+
+    let m0 = mint_member(&f, 100_000_000);
+    let m1 = mint_member(&f, 100_000_000);
+    let m2 = mint_member(&f, 100_000_000);
+
+    f.env.ledger().set_timestamp(10_000);
+    f.client.join(&id, &m0);
+    f.client.join(&id, &m1);
+    f.client.join(&id, &m2);
+
+    // Non-recipients pay for round 0 (recipient m0).
+    f.client.contribute(&id, &m1);
+    f.client.contribute(&id, &m2);
+
+    // Deauthorize m0's trustline on the SAC so transfers to m0 fail.
+    f.token_admin.set_authorized(&m0, &false);
+
+    // settle_round STILL succeeds and advances to round 1.
+    f.env.ledger().set_timestamp(11_000);
+    f.client.settle_round(&id);
+    assert_eq!(f.client.get_circle(&id).current_round, 1);
+    assert_eq!(f.client.get_member(&id, &m0).claimable, pot);
+    assert_circle_balance_invariant(&f, id);
+
+    // Only m0's claim_payout fails, and claimable is preserved on rollback.
+    assert!(f.client.try_claim_payout(&id, &m0).is_err());
+    assert_eq!(f.client.get_member(&id, &m0).claimable, pot);
+    assert_circle_balance_invariant(&f, id);
+
+    // Round 1 continues unhindered (m2 pays; m0 is covered from stake after grace).
+    f.client.contribute(&id, &m2);
+    f.env.ledger().set_timestamp(12_200);
+    f.client.settle_round(&id);
+    assert_eq!(f.client.get_circle(&id).current_round, 2);
+
+    // Healthy recipient m1 claims their payout cleanly.
+    assert_eq!(f.client.claim_payout(&id, &m1), pot);
+    assert_circle_balance_invariant(&f, id);
+
+    // Once m0's trustline is re-authorized, m0 can claim their preserved payout.
+    f.token_admin.set_authorized(&m0, &true);
+    let m0_before = f.token.balance(&m0);
+    assert_eq!(f.client.claim_payout(&id, &m0), pot);
+    assert_eq!(f.token.balance(&m0), m0_before + pot);
+    assert_eq!(f.client.get_member(&id, &m0).claimable, 0);
+    assert_circle_balance_invariant(&f, id);
+}
+
+#[test]
+fn claim_payout_handles_nothing_to_claim_double_claim_non_member_and_normal_claim() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+    let contribution: i128 = 10_000_000;
+    let stake: i128 = 10_000_000;
+    let pot: i128 = contribution;
+
+    let id = f
+        .client
+        .create_circle(&creator, &f.token_id, &2, &contribution, &stake, &1_000, &200);
+
+    let m0 = mint_member(&f, 50_000_000);
+    let m1 = mint_member(&f, 50_000_000);
+    let outsider = mint_member(&f, 50_000_000);
+
+    f.env.ledger().set_timestamp(1_000);
+    f.client.join(&id, &m0);
+
+    // Open circle rejected.
+    assert_eq!(
+        f.client.try_claim_payout(&id, &m0),
+        Err(Ok(AjoError::CircleNotActive))
+    );
+
+    f.client.join(&id, &m1);
+
+    // Non-member rejected.
+    assert_eq!(
+        f.client.try_claim_payout(&id, &outsider),
+        Err(Ok(AjoError::NotMember))
+    );
+
+    // Nothing to claim before settlement.
+    assert_eq!(
+        f.client.try_claim_payout(&id, &m0),
+        Err(Ok(AjoError::NothingToClaim))
+    );
+    assert_eq!(
+        f.client.try_claim_payout(&id, &m1),
+        Err(Ok(AjoError::NothingToClaim))
+    );
+
+    // Settle round 0 (recipient m0).
+    f.client.contribute(&id, &m1);
+    f.env.ledger().set_timestamp(2_000);
+    f.client.settle_round(&id);
+
+    // m1 still has nothing to claim.
+    assert_eq!(
+        f.client.try_claim_payout(&id, &m1),
+        Err(Ok(AjoError::NothingToClaim))
+    );
+
+    // Normal claim by m0 while Active; verifies require_auth and event.
+    let m0_before = f.token.balance(&m0);
+    let claimed0 = f.client.claim_payout(&id, &m0);
+    assert_eq!(claimed0, pot);
+    let auths = f.env.auths();
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, m0);
+
+    let expected_event = PayoutClaimed {
+        circle_id: id,
+        member: m0.clone(),
+        amount: pot,
+    };
+    assert_eq!(
+        f.env
+            .events()
+            .all()
+            .filter_by_contract(&f.contract_id)
+            .events(),
+        &[expected_event.to_xdr(&f.env, &f.contract_id)]
+    );
+    assert_eq!(f.token.balance(&m0), m0_before + pot);
+
+    // Double claim fails with NothingToClaim.
+    assert_eq!(
+        f.client.try_claim_payout(&id, &m0),
+        Err(Ok(AjoError::NothingToClaim))
+    );
+
+    // Complete round 1 (recipient m1), withdraw stake first, then claim payout while Completed.
+    f.client.contribute(&id, &m0);
+    f.env.ledger().set_timestamp(3_000);
+    f.client.settle_round(&id);
+    assert_eq!(f.client.get_circle(&id).status, Status::Completed);
+
+    assert_eq!(f.client.withdraw_stake(&id, &m1), stake);
+    assert_eq!(f.client.claim_payout(&id, &m1), pot);
+    assert_eq!(
+        f.client.try_claim_payout(&id, &m1),
+        Err(Ok(AjoError::NothingToClaim))
+    );
+    assert_eq!(f.client.withdraw_stake(&id, &m0), stake);
+    assert_eq!(f.token.balance(&f.contract_id), 0);
 }
 
 #[test]
@@ -941,19 +1333,17 @@ fn recipient_cannot_contribute_in_their_own_round() {
     f.client.join(&id, &m1);
     f.client.join(&id, &m2);
 
-    // Round 0 recipient is m0; m0 cannot contribute.
     assert_eq!(
         f.client.try_contribute(&id, &m0),
         Err(Ok(AjoError::RecipientDoesNotPay))
     );
     assert!(!f.client.has_paid(&id, &0, &m0));
 
-    // m1 and m2 pay; round 0 settles early.
     f.client.contribute(&id, &m1);
     f.client.contribute(&id, &m2);
+    f.env.ledger().set_timestamp(11_000);
     f.client.settle_round(&id);
 
-    // Round 1 recipient is m1; m1 cannot contribute, while m0 can.
     assert_eq!(
         f.client.try_contribute(&id, &m1),
         Err(Ok(AjoError::RecipientDoesNotPay))
@@ -963,7 +1353,7 @@ fn recipient_cannot_contribute_in_their_own_round() {
 }
 
 #[test]
-fn one_member_misses_a_round_stake_covers_and_recipient_paid_in_full() {
+fn one_member_misses_a_round_stake_covers_and_recipient_claims_full_pot() {
     let f = setup();
     let creator = Address::generate(&f.env);
     let contribution: i128 = 10_000_000;
@@ -998,9 +1388,8 @@ fn one_member_misses_a_round_stake_covers_and_recipient_paid_in_full() {
     f.client.contribute(&id, &m1);
     f.client.contribute(&id, &m2);
 
-    // Move past round 0 + grace (5000 + 1000 + 200 = 6200) and settle.
+    // Move to grace_end (5000 + 1000 + 200 = 6200) and settle.
     f.env.ledger().set_timestamp(6_200);
-    let m0_before = f.token.balance(&m0);
     f.client.settle_round(&id);
 
     let expected_event = RoundSettled {
@@ -1019,7 +1408,7 @@ fn one_member_misses_a_round_stake_covers_and_recipient_paid_in_full() {
         &[expected_event.to_xdr(&f.env, &f.contract_id)]
     );
 
-    assert_eq!(f.token.balance(&m0), m0_before + pot);
+    assert_eq!(f.client.get_member(&id, &m0).claimable, pot);
     let m3_state = f.client.get_member(&id, &m3);
     assert_eq!(m3_state.missed, 1);
     assert_eq!(m3_state.stake_left, stake - contribution);
@@ -1027,27 +1416,33 @@ fn one_member_misses_a_round_stake_covers_and_recipient_paid_in_full() {
     assert_eq!(f.client.get_member(&id, &m2).stake_left, stake);
     assert_circle_balance_invariant(&f, id);
 
-    // Remaining rounds 1, 2, 3: all non-recipients pay on time.
+    // Remaining rounds 1, 2, 3: all non-recipients pay on time, settle at each relative round_end.
+    let mut now = 6_200u64;
     for round in 1..4u32 {
-        let round_start = 5_000 + u64::from(round) * period_secs;
-        f.env.ledger().set_timestamp(round_start + 50);
+        f.env.ledger().set_timestamp(now + 50);
         for (idx, m) in members.iter().enumerate() {
             if idx as u32 != round {
                 f.client.contribute(&id, m);
             }
         }
+        now += period_secs;
+        f.env.ledger().set_timestamp(now);
         f.client.settle_round(&id);
         assert_circle_balance_invariant(&f, id);
     }
 
     assert_eq!(f.client.get_circle(&id).status, Status::Completed);
 
+    for m in members {
+        assert_eq!(f.client.claim_payout(&id, m), pot);
+        assert_circle_balance_invariant(&f, id);
+    }
+
     assert_eq!(f.client.withdraw_stake(&id, &m0), stake);
     assert_eq!(f.client.withdraw_stake(&id, &m1), stake);
     assert_eq!(f.client.withdraw_stake(&id, &m2), stake);
     assert_eq!(f.client.withdraw_stake(&id, &m3), stake - contribution);
 
-    // Contract balance is exactly 0 and every member's balance reconciles.
     assert_eq!(f.token.balance(&f.contract_id), 0);
     for m in members {
         assert_eq!(f.token.balance(m), initial_bal);
@@ -1055,7 +1450,7 @@ fn one_member_misses_a_round_stake_covers_and_recipient_paid_in_full() {
 }
 
 #[test]
-fn worst_case_members_never_pay_any_round_all_recipients_paid_and_balances_reconcile() {
+fn worst_case_members_never_pay_any_round_all_recipients_claim_and_balances_reconcile() {
     let f = setup();
     let creator = Address::generate(&f.env);
     let contribution: i128 = 10_000_000;
@@ -1076,9 +1471,8 @@ fn worst_case_members_never_pay_any_round_all_recipients_paid_and_balances_recon
         &grace_secs,
     );
 
-    // m0 receives first (round 0) and never pays rounds 1, 2, 3.
-    // m3 receives last (round 3) and never pays rounds 0, 1, 2 (never pays at all).
-    // m1 and m2 pay every round where they are not the recipient.
+    // m0 receives first and never pays rounds 1, 2, 3.
+    // m3 receives last and never pays rounds 0, 1, 2.
     let m0 = mint_member(&f, initial_bal);
     let m1 = mint_member(&f, initial_bal);
     let m2 = mint_member(&f, initial_bal);
@@ -1091,13 +1485,10 @@ fn worst_case_members_never_pay_any_round_all_recipients_paid_and_balances_recon
     }
 
     let mut total_deposited: i128 = 4 * stake;
-    let mut total_paid_out: i128 = 0;
+    let mut now = start_ts;
 
     for round in 0..4u32 {
-        let round_start = start_ts + u64::from(round) * period_secs;
-        let grace_end = start_ts + u64::from(round + 1) * period_secs + grace_secs;
-
-        f.env.ledger().set_timestamp(round_start + 10);
+        f.env.ledger().set_timestamp(now + 10);
         if round != 1 {
             f.client.contribute(&id, &m1);
             total_deposited += contribution;
@@ -1108,11 +1499,11 @@ fn worst_case_members_never_pay_any_round_all_recipients_paid_and_balances_recon
         }
         assert_circle_balance_invariant(&f, id);
 
-        f.env.ledger().set_timestamp(grace_end);
-        let recipient = members[round as usize];
-        let recipient_before = f.token.balance(recipient);
+        now += period_secs + grace_secs;
+        f.env.ledger().set_timestamp(now);
         f.client.settle_round(&id);
 
+        let recipient = members[round as usize];
         let expected_covered = if round == 0 || round == 3 { 1 } else { 2 };
         let expected_event = RoundSettled {
             circle_id: id,
@@ -1129,123 +1520,105 @@ fn worst_case_members_never_pay_any_round_all_recipients_paid_and_balances_recon
                 .events(),
             &[expected_event.to_xdr(&f.env, &f.contract_id)]
         );
-
-        // Every recipient, including the last round (m3), receives the exact full pot.
-        assert_eq!(f.token.balance(recipient), recipient_before + pot);
-        total_paid_out += pot;
+        assert_eq!(f.client.get_member(&id, recipient).claimable, pot);
         assert_circle_balance_invariant(&f, id);
     }
 
     assert_eq!(f.client.get_circle(&id).status, Status::Completed);
 
-    // Both defaulters exhausted their exact minimum stake (3 missed rounds, stake_left == 0).
-    let s0 = f.client.get_member(&id, &m0);
-    assert_eq!(s0.missed, 3);
-    assert_eq!(s0.stake_left, 0);
+    // Every recipient has claimable == full pot; defaulters have stake_left == 0 and missed == 3.
+    for m in members {
+        assert_eq!(f.client.get_member(&id, m).claimable, pot);
+    }
+    assert_eq!(f.client.get_member(&id, &m0).missed, 3);
+    assert_eq!(f.client.get_member(&id, &m0).stake_left, 0);
+    assert_eq!(f.client.get_member(&id, &m3).missed, 3);
+    assert_eq!(f.client.get_member(&id, &m3).stake_left, 0);
+    assert_eq!(f.client.get_member(&id, &m1).stake_left, stake);
+    assert_eq!(f.client.get_member(&id, &m2).stake_left, stake);
 
-    let s3 = f.client.get_member(&id, &m3);
-    assert_eq!(s3.missed, 3);
-    assert_eq!(s3.stake_left, 0);
-
-    let s1 = f.client.get_member(&id, &m1);
-    assert_eq!(s1.missed, 0);
-    assert_eq!(s1.stake_left, stake);
-
-    let s2 = f.client.get_member(&id, &m2);
-    assert_eq!(s2.missed, 0);
-    assert_eq!(s2.stake_left, stake);
-
+    let mut total_claimed: i128 = 0;
     let mut total_withdrawn: i128 = 0;
     for m in members {
+        total_claimed += f.client.claim_payout(&id, m);
+        assert_circle_balance_invariant(&f, id);
         total_withdrawn += f.client.withdraw_stake(&id, m);
+        assert_circle_balance_invariant(&f, id);
     }
 
-    // Zero-stake defaulters still marked withdrawn and cannot withdraw twice.
     assert_eq!(
         f.client.try_withdraw_stake(&id, &m0),
         Err(Ok(AjoError::StakeAlreadyWithdrawn))
     );
     assert_eq!(
-        f.client.try_withdraw_stake(&id, &m3),
-        Err(Ok(AjoError::StakeAlreadyWithdrawn))
+        f.client.try_claim_payout(&id, &m3),
+        Err(Ok(AjoError::NothingToClaim))
     );
 
-    // Invariant 5: contract balance is 0 and deposits == payouts + withdrawals.
     assert_eq!(f.token.balance(&f.contract_id), 0);
-    assert_eq!(total_deposited, total_paid_out + total_withdrawn);
+    assert_eq!(total_deposited, total_claimed + total_withdrawn);
     for m in members {
         assert_eq!(f.token.balance(m), initial_bal);
     }
 }
 
 #[test]
-fn settle_round_too_early_fails_and_succeeds_early_only_when_all_non_recipients_paid() {
+fn full_thirty_member_circle_where_nobody_pays_completes_within_limits() {
     let f = setup();
     let creator = Address::generate(&f.env);
-    let contribution: i128 = 10_000_000;
-    let stake: i128 = 20_000_000;
+    let contribution: i128 = 1_000_000;
+    let stake: i128 = i128::from(MAX_MEMBERS - 1) * contribution; // 29_000_000
+    let pot: i128 = stake;
     let period_secs: u64 = 1_000;
     let grace_secs: u64 = 200;
-    let start_ts: u64 = 10_000;
+    let initial_bal: i128 = 50_000_000;
 
     let id = f.client.create_circle(
         &creator,
         &f.token_id,
-        &3,
+        &MAX_MEMBERS,
         &contribution,
         &stake,
         &period_secs,
         &grace_secs,
     );
 
-    let m0 = mint_member(&f, 100_000_000);
-    let m1 = mint_member(&f, 100_000_000);
-    let m2 = mint_member(&f, 100_000_000);
+    let mut members = Vec::new(&f.env);
+    let mut now: u64 = 10_000;
+    f.env.ledger().set_timestamp(now);
+    for _ in 0..MAX_MEMBERS {
+        let m = mint_member(&f, initial_bal);
+        f.client.join(&id, &m);
+        members.push_back(m);
+    }
+    assert_eq!(f.client.get_circle(&id).status, Status::Active);
 
-    f.env.ledger().set_timestamp(start_ts);
-    f.client.join(&id, &m0);
-    f.client.join(&id, &m1);
-    f.client.join(&id, &m2);
+    // Nobody ever calls contribute across all 30 rounds; every settlement covers 29 members from stake.
+    for round in 0..MAX_MEMBERS {
+        now += period_secs + grace_secs;
+        f.env.ledger().set_timestamp(now);
+        f.client.settle_round(&id);
 
-    // 0 paid, before grace_end (11_200): cannot settle.
-    assert!(!f.client.get_round_info(&id).can_settle);
-    assert_eq!(
-        f.client.try_settle_round(&id),
-        Err(Ok(AjoError::RoundNotSettleable))
-    );
+        let recipient = members.get(round).unwrap();
+        assert_eq!(f.client.get_member(&id, &recipient).claimable, pot);
+    }
 
-    // Only 1 of 2 non-recipients paid, 1 second before grace_end: still cannot settle.
-    f.client.contribute(&id, &m1);
-    f.env.ledger().set_timestamp(11_199);
-    let info_partial = f.client.get_round_info(&id);
-    assert_eq!(info_partial.paid_count, 1);
-    assert!(!info_partial.can_settle);
-    assert_eq!(
-        f.client.try_settle_round(&id),
-        Err(Ok(AjoError::RoundNotSettleable))
-    );
+    assert_eq!(f.client.get_circle(&id).status, Status::Completed);
+    assert_circle_balance_invariant(&f, id);
 
-    // Second non-recipient pays (still before grace_end): now settles early.
-    f.env.ledger().set_timestamp(10_500);
-    f.client.contribute(&id, &m2);
-    assert!(f.client.get_round_info(&id).can_settle);
-    f.client.settle_round(&id);
-    assert!(f.env.auths().is_empty());
-    assert_eq!(f.client.get_circle(&id).current_round, 1);
+    for i in 0..MAX_MEMBERS {
+        let m = members.get(i).unwrap();
+        let state = f.client.get_member(&id, &m);
+        assert_eq!(state.missed, MAX_MEMBERS - 1);
+        assert_eq!(state.stake_left, 0);
+        assert_eq!(state.claimable, pot);
 
-    // Round 1 (grace_end = 10_000 + 2 * 1_000 + 200 = 12_200): nobody pays.
-    f.env.ledger().set_timestamp(12_199);
-    assert!(!f.client.get_round_info(&id).can_settle);
-    assert_eq!(
-        f.client.try_settle_round(&id),
-        Err(Ok(AjoError::RoundNotSettleable))
-    );
+        assert_eq!(f.client.claim_payout(&id, &m), pot);
+        assert_eq!(f.client.withdraw_stake(&id, &m), 0);
+        assert_eq!(f.token.balance(&m), initial_bal);
+    }
 
-    // Exactly at grace_end (12_200): settle succeeds.
-    f.env.ledger().set_timestamp(12_200);
-    assert!(f.client.get_round_info(&id).can_settle);
-    f.client.settle_round(&id);
-    assert_eq!(f.client.get_circle(&id).current_round, 2);
+    assert_eq!(f.token.balance(&f.contract_id), 0);
 }
 
 #[test]
@@ -1267,7 +1640,6 @@ fn contribute_rejects_double_payment_non_member_wrong_status_and_closed_window()
     f.env.ledger().set_timestamp(10_000);
     f.client.join(&id, &m0);
 
-    // Circle still Open.
     assert_eq!(
         f.client.try_contribute(&id, &m0),
         Err(Ok(AjoError::CircleNotActive))
@@ -1276,25 +1648,21 @@ fn contribute_rejects_double_payment_non_member_wrong_status_and_closed_window()
     f.client.join(&id, &m1);
     f.client.join(&id, &m2);
 
-    // Non-member rejected.
     assert_eq!(
         f.client.try_contribute(&id, &outsider),
         Err(Ok(AjoError::NotMember))
     );
 
-    // First payment succeeds and checks member auth.
     f.client.contribute(&id, &m1);
     let auths = f.env.auths();
     assert_eq!(auths.len(), 1);
     assert_eq!(auths[0].0, m1);
 
-    // Double payment in same round fails.
     assert_eq!(
         f.client.try_contribute(&id, &m1),
         Err(Ok(AjoError::AlreadyPaid))
     );
 
-    // At grace_end (10_000 + 1_000 + 200 = 11_200), contribution window is closed.
     f.env.ledger().set_timestamp(11_200);
     assert_eq!(
         f.client.try_contribute(&id, &m2),
@@ -1308,7 +1676,7 @@ fn withdraw_stake_rejects_before_completed_double_withdraw_and_non_member() {
     let f = setup();
     let creator = Address::generate(&f.env);
     let contribution: i128 = 10_000_000;
-    let stake: i128 = 10_000_000; // 2 members => min stake = 1 * contribution
+    let stake: i128 = 10_000_000;
 
     let id = f
         .client
@@ -1321,7 +1689,6 @@ fn withdraw_stake_rejects_before_completed_double_withdraw_and_non_member() {
     f.env.ledger().set_timestamp(1_000);
     f.client.join(&id, &m0);
 
-    // Open circle: withdraw fails.
     assert_eq!(
         f.client.try_withdraw_stake(&id, &m0),
         Err(Ok(AjoError::CircleNotCompleted))
@@ -1329,40 +1696,39 @@ fn withdraw_stake_rejects_before_completed_double_withdraw_and_non_member() {
 
     f.client.join(&id, &m1);
 
-    // Active circle: withdraw fails.
     assert_eq!(
         f.client.try_withdraw_stake(&id, &m0),
         Err(Ok(AjoError::CircleNotCompleted))
     );
 
-    // Complete both rounds.
+    // Complete both rounds (settling at each relative round_end).
     f.client.contribute(&id, &m1);
+    f.env.ledger().set_timestamp(2_000);
     f.client.settle_round(&id);
     f.client.contribute(&id, &m0);
+    f.env.ledger().set_timestamp(3_000);
     f.client.settle_round(&id);
     assert_eq!(f.client.get_circle(&id).status, Status::Completed);
 
-    // Non-member fails.
     assert_eq!(
         f.client.try_withdraw_stake(&id, &outsider),
         Err(Ok(AjoError::NotMember))
     );
 
-    // First withdrawal succeeds and requires member auth.
     let amount = f.client.withdraw_stake(&id, &m0);
     assert_eq!(amount, stake);
     let auths = f.env.auths();
     assert_eq!(auths.len(), 1);
     assert_eq!(auths[0].0, m0);
 
-    // Double withdrawal fails.
     assert_eq!(
         f.client.try_withdraw_stake(&id, &m0),
         Err(Ok(AjoError::StakeAlreadyWithdrawn))
     );
 
-    // m1 withdraws; contract balance reaches 0.
     assert_eq!(f.client.withdraw_stake(&id, &m1), stake);
+    assert_eq!(f.client.claim_payout(&id, &m0), contribution);
+    assert_eq!(f.client.claim_payout(&id, &m1), contribution);
     assert_eq!(f.token.balance(&f.contract_id), 0);
 }
 
@@ -1372,7 +1738,7 @@ fn round_bounds_overflow_returns_arithmetic_overflow() {
     let creator = Address::generate(&f.env);
     let stake: i128 = 10_000_000;
 
-    // Case 1: start_time + (round + 1) * period_secs overflows u64.
+    // Case 1: round_start + period_secs overflows u64.
     let id1 = f
         .client
         .create_circle(&creator, &f.token_id, &2, &10_000_000, &stake, &u64::MAX, &0);
@@ -1423,7 +1789,6 @@ fn extend_ttl_bumps_circle_members_and_instance_permissionlessly() {
     let creator = Address::generate(&f.env);
     let stake: i128 = 20_000_000;
 
-    // Missing circle fails cleanly.
     assert_eq!(
         f.client.try_extend_ttl(&999),
         Err(Ok(AjoError::CircleNotFound))
@@ -1443,7 +1808,6 @@ fn extend_ttl_bumps_circle_members_and_instance_permissionlessly() {
     f.client.join(&id, &m2);
     f.client.contribute(&id, &m1);
 
-    // Advance ledger sequence far enough that remaining TTL drops below threshold.
     f.env.ledger().set_sequence_number(100_100);
 
     f.env.as_contract(&f.contract_id, || {
@@ -1465,7 +1829,6 @@ fn extend_ttl_bumps_circle_members_and_instance_permissionlessly() {
         }
     });
 
-    // Anyone can call extend_ttl without auth.
     f.client.extend_ttl(&id);
     assert!(f.env.auths().is_empty());
 
