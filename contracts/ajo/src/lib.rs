@@ -451,6 +451,11 @@ impl AjoContract {
         Ok(())
     }
 
+    /// Return the total number of circles created so far.
+    pub fn circle_count(env: Env) -> u64 {
+        storage::circle_count(&env)
+    }
+
     /// Return the stored state of a circle.
     pub fn get_circle(env: Env, circle_id: u64) -> Result<Circle, AjoError> {
         storage::get_circle(&env, circle_id).ok_or(AjoError::CircleNotFound)

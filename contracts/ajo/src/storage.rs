@@ -48,6 +48,16 @@ pub fn extend_circle_ttl(env: &Env, circle_id: u64, circle: &Circle) {
     extend_instance(env);
 }
 
+/// Return the total number of circles created so far.
+pub fn circle_count(env: &Env) -> u64 {
+    let next: u64 = env
+        .storage()
+        .persistent()
+        .get(&DataKey::NextId)
+        .unwrap_or(1);
+    next.saturating_sub(1)
+}
+
 /// Allocate the next monotonic circle ID (starting at 1) and persist the counter.
 pub fn next_circle_id(env: &Env) -> Result<u64, AjoError> {
     let key = DataKey::NextId;

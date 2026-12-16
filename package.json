@@ -6,6 +6,7 @@
   "description": "Non-custodial rotating savings circles on Stellar Soroban",
   "scripts": {
     "deploy:testnet": "node scripts/deploy.mjs",
-    "demo:testnet": "node scripts/seed-demo.mjs"
+    "demo:testnet": "node scripts/seed-demo.mjs",
+    "demo:member": "node scripts/demo-member.mjs"
   }
 }

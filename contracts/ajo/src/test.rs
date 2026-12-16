@@ -724,6 +724,39 @@ fn views_handle_missing_circle_and_paid_helper() {
 }
 
 #[test]
+fn circle_count_tracks_created_circles() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+
+    assert_eq!(f.client.circle_count(), 0);
+
+    // Failed creation does not increment circle_count.
+    assert_eq!(
+        f.client.try_create_circle(&creator, &f.token_id, &1, &10_000_000, &10_000_000, &3_600, &0),
+        Err(Ok(AjoError::InvalidMaxMembers))
+    );
+    assert_eq!(f.client.circle_count(), 0);
+
+    let id1 = f
+        .client
+        .create_circle(&creator, &f.token_id, &2, &10_000_000, &10_000_000, &3_600, &0);
+    assert_eq!(id1, 1);
+    assert_eq!(f.client.circle_count(), 1);
+
+    // Joins and leaves do not change circle_count.
+    let m1 = mint_member(&f, 20_000_000);
+    f.client.join(&id1, &m1);
+    f.client.leave(&id1, &m1);
+    assert_eq!(f.client.circle_count(), 1);
+
+    let id2 = f
+        .client
+        .create_circle(&creator, &f.token_id, &3, &5_000_000, &10_000_000, &3_600, &0);
+    assert_eq!(id2, 2);
+    assert_eq!(f.client.circle_count(), 2);
+}
+
+#[test]
 fn require_auth_is_checked_for_create_join_and_leave() {
     let f = setup();
     let creator = Address::generate(&f.env);
