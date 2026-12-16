@@ -1,0 +1,270 @@
+{
+  "timestamp": "2026-12-16T10:20:48.354Z",
+  "network": "testnet",
+  "contractId": "CCFYXM3HAHKZDBP7CECFGX3ZCB3EF7IDOLBKSUJDFIEP2GSII2IQLBEA",
+  "tokenContractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "circleId": 2,
+  "config": {
+    "maxMembers": 4,
+    "contributionStroops": "100000000",
+    "stakeStroops": "300000000",
+    "periodSecs": 30,
+    "graceSecs": 20
+  },
+  "steps": [
+    {
+      "label": "Create circle #2",
+      "actor": "demo-1",
+      "txHash": "8438bcfa600581981ab5f5f049dfab4aa06ae60a14c39bcbbe8cbd3dd0ebe369",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/8438bcfa600581981ab5f5f049dfab4aa06ae60a14c39bcbbe8cbd3dd0ebe369",
+      "circleId": 2
+    },
+    {
+      "label": "demo-1 joins circle #2",
+      "actor": "demo-1",
+      "txHash": "3ef323cadb7998208f3f53807739bc6cd7da8770210c8857bc041cf91fc0bf3a",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/3ef323cadb7998208f3f53807739bc6cd7da8770210c8857bc041cf91fc0bf3a"
+    },
+    {
+      "label": "demo-2 joins circle #2",
+      "actor": "demo-2",
+      "txHash": "77f92917aae23d79e2298d153ba67e833064678362c832af602420d321574f1f",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/77f92917aae23d79e2298d153ba67e833064678362c832af602420d321574f1f"
+    },
+    {
+      "label": "demo-3 joins circle #2",
+      "actor": "demo-3",
+      "txHash": "0d6d0f59031b29f90526e7e17b12e948da78f0581fdc68bd6ccf25e1fbcad4bd",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/0d6d0f59031b29f90526e7e17b12e948da78f0581fdc68bd6ccf25e1fbcad4bd"
+    },
+    {
+      "label": "demo-4 joins circle #2",
+      "actor": "demo-4",
+      "txHash": "cc0d06deccc1ed62ed6179d8b405150f59b34b9d38d459e8780b39e6a8fc66ac",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/cc0d06deccc1ed62ed6179d8b405150f59b34b9d38d459e8780b39e6a8fc66ac"
+    },
+    {
+      "label": "Round 0: demo-2 contributes 10 XLM",
+      "actor": "demo-2",
+      "txHash": "ed8e09660816e820a29ebb57ee5f9ee708a6a997ad465bae73a09a58571cb667",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/ed8e09660816e820a29ebb57ee5f9ee708a6a997ad465bae73a09a58571cb667",
+      "round": 0
+    },
+    {
+      "label": "Round 0: demo-3 contributes 10 XLM",
+      "actor": "demo-3",
+      "txHash": "2e703f17635b6922915914acc5eb0aaec14becd6246d5287c0401295b15f7f57",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/2e703f17635b6922915914acc5eb0aaec14becd6246d5287c0401295b15f7f57",
+      "round": 0
+    },
+    {
+      "label": "Round 0: demo-4 contributes 10 XLM",
+      "actor": "demo-4",
+      "txHash": "15724c8cb982b3134b49fd963fc6b1c2727675fe370f38209611ea1225451141",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/15724c8cb982b3134b49fd963fc6b1c2727675fe370f38209611ea1225451141",
+      "round": 0
+    },
+    {
+      "label": "Round 0: settle_round (recipient=demo-1)",
+      "actor": "demo-1",
+      "txHash": "0ad2704532eb64e15499a7c8d18b1d03c6acb89c838c08c20d190397e86d0484",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/0ad2704532eb64e15499a7c8d18b1d03c6acb89c838c08c20d190397e86d0484",
+      "round": 0,
+      "recipient": "demo-1",
+      "coveredFromStake": 0
+    },
+    {
+      "label": "Round 1: demo-1 contributes 10 XLM",
+      "actor": "demo-1",
+      "txHash": "c05dc6b00778487cf7f4245c669e3e7f05378a648c8c9684880eb9ba54fbf21e",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/c05dc6b00778487cf7f4245c669e3e7f05378a648c8c9684880eb9ba54fbf21e",
+      "round": 1
+    },
+    {
+      "label": "Round 1: demo-4 contributes 10 XLM",
+      "actor": "demo-4",
+      "txHash": "78707f6f09866029b44c9ecffef3fc0ac70b8d549fa4b9a901f8f50a6ae3c5da",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/78707f6f09866029b44c9ecffef3fc0ac70b8d549fa4b9a901f8f50a6ae3c5da",
+      "round": 1
+    },
+    {
+      "label": "Round 1: settle_round (recipient=demo-2, 1 covered from stake)",
+      "actor": "demo-1",
+      "txHash": "fc4b1630d51469500ad1377f6f9235808e06888e43cad356123f8cd505da526a",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/fc4b1630d51469500ad1377f6f9235808e06888e43cad356123f8cd505da526a",
+      "round": 1,
+      "recipient": "demo-2",
+      "coveredFromStake": 1
+    },
+    {
+      "label": "Round 2: demo-1 contributes 10 XLM",
+      "actor": "demo-1",
+      "txHash": "cb7fbf03f82dbfd253f50bd23cf9c655923cd6ecac99822c4877292639349617",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/cb7fbf03f82dbfd253f50bd23cf9c655923cd6ecac99822c4877292639349617",
+      "round": 2
+    },
+    {
+      "label": "Round 2: demo-2 contributes 10 XLM",
+      "actor": "demo-2",
+      "txHash": "7fe19beada068b4dc229fd4ee1d8e83c8cb77fa3755bc641367490b9bf1f050c",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/7fe19beada068b4dc229fd4ee1d8e83c8cb77fa3755bc641367490b9bf1f050c",
+      "round": 2
+    },
+    {
+      "label": "Round 2: demo-4 contributes 10 XLM",
+      "actor": "demo-4",
+      "txHash": "97c4bd65f586015748bf0e769722bc5a635d6e93c9b543a8f5c0b02427109954",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/97c4bd65f586015748bf0e769722bc5a635d6e93c9b543a8f5c0b02427109954",
+      "round": 2
+    },
+    {
+      "label": "Round 2: settle_round (recipient=demo-3)",
+      "actor": "demo-1",
+      "txHash": "5c6aa126b5ab3d2bda390111ef43cca66ee35a9421907574535a1d25a5ed896e",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/5c6aa126b5ab3d2bda390111ef43cca66ee35a9421907574535a1d25a5ed896e",
+      "round": 2,
+      "recipient": "demo-3",
+      "coveredFromStake": 0
+    },
+    {
+      "label": "Round 3: demo-1 contributes 10 XLM",
+      "actor": "demo-1",
+      "txHash": "1ba9f410f0cf6a10958fcbc79de678bc53320c86de08ff8061291398090851a5",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/1ba9f410f0cf6a10958fcbc79de678bc53320c86de08ff8061291398090851a5",
+      "round": 3
+    },
+    {
+      "label": "Round 3: demo-2 contributes 10 XLM",
+      "actor": "demo-2",
+      "txHash": "bf7dd38e90ade1c74654862205318ba9f78ed177567458cc6830bc973979a67f",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/bf7dd38e90ade1c74654862205318ba9f78ed177567458cc6830bc973979a67f",
+      "round": 3
+    },
+    {
+      "label": "Round 3: demo-3 contributes 10 XLM",
+      "actor": "demo-3",
+      "txHash": "f32e438f617323777104573e0b1f2d8504e6cb0f20bd9828865827635c4f2d33",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/f32e438f617323777104573e0b1f2d8504e6cb0f20bd9828865827635c4f2d33",
+      "round": 3
+    },
+    {
+      "label": "Round 3: settle_round (recipient=demo-4)",
+      "actor": "demo-1",
+      "txHash": "35ebc99557424b73485d36fc85484e7b3f1c3ccc4ba051ab33b79446241a100d",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/35ebc99557424b73485d36fc85484e7b3f1c3ccc4ba051ab33b79446241a100d",
+      "round": 3,
+      "recipient": "demo-4",
+      "coveredFromStake": 0
+    },
+    {
+      "label": "demo-1 claims payout (30 XLM)",
+      "actor": "demo-1",
+      "txHash": "8ec72e136601f532eb94c0e1e0f428e871a3c65b520abe8efdd82c35858afc0b",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/8ec72e136601f532eb94c0e1e0f428e871a3c65b520abe8efdd82c35858afc0b",
+      "amountStroops": "300000000"
+    },
+    {
+      "label": "demo-2 claims payout (30 XLM)",
+      "actor": "demo-2",
+      "txHash": "413259493ef4371a96c802a6adc067ba89d58b1a7e5e6ac5b2cdc005cfe1e451",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/413259493ef4371a96c802a6adc067ba89d58b1a7e5e6ac5b2cdc005cfe1e451",
+      "amountStroops": "300000000"
+    },
+    {
+      "label": "demo-3 claims payout (30 XLM)",
+      "actor": "demo-3",
+      "txHash": "067a499b411d852b52f551ea4b2af2b56be0097ee6281a78b611ca07f3edcba9",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/067a499b411d852b52f551ea4b2af2b56be0097ee6281a78b611ca07f3edcba9",
+      "amountStroops": "300000000"
+    },
+    {
+      "label": "demo-4 claims payout (30 XLM)",
+      "actor": "demo-4",
+      "txHash": "9d520782567ef3abaa6b46a27d6131edf56cba5252fc2d5227898efae30d7c29",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/9d520782567ef3abaa6b46a27d6131edf56cba5252fc2d5227898efae30d7c29",
+      "amountStroops": "300000000"
+    },
+    {
+      "label": "demo-1 withdraws stake (30 XLM)",
+      "actor": "demo-1",
+      "txHash": "7928bc4569c7fca3dc66687d15eff242f0a9004f4020034955bd12ffda1a3eb0",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/7928bc4569c7fca3dc66687d15eff242f0a9004f4020034955bd12ffda1a3eb0",
+      "amountStroops": "300000000"
+    },
+    {
+      "label": "demo-2 withdraws stake (30 XLM)",
+      "actor": "demo-2",
+      "txHash": "ec11ed105290860fbc0845f1109837b911ec043b23d133f70a9ce01bb77382bc",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/ec11ed105290860fbc0845f1109837b911ec043b23d133f70a9ce01bb77382bc",
+      "amountStroops": "300000000"
+    },
+    {
+      "label": "demo-3 withdraws stake (20 XLM)",
+      "actor": "demo-3",
+      "txHash": "8b328270d9ec81160b31d02024ef29871d2f5afc7e712b00284c34b53b8c5e17",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/8b328270d9ec81160b31d02024ef29871d2f5afc7e712b00284c34b53b8c5e17",
+      "amountStroops": "200000000"
+    },
+    {
+      "label": "demo-4 withdraws stake (30 XLM)",
+      "actor": "demo-4",
+      "txHash": "9800de606ea61ab23c75b2aaf07055bd9486f57fe08947a8e4233c2e0620430c",
+      "explorerUrl": "https://stellar.expert/explorer/testnet/tx/9800de606ea61ab23c75b2aaf07055bd9486f57fe08947a8e4233c2e0620430c",
+      "amountStroops": "300000000"
+    }
+  ],
+  "verification": {
+    "passed": true,
+    "failures": [],
+    "members": [
+      {
+        "name": "demo-1",
+        "address": "GCBOODCANH7ESSAXYS3NGIRGKZKANQMWY3YZUSEBUTCSVEVJX3JVA2SB",
+        "missed": 0,
+        "finalStakeLeftStroops": "0",
+        "finalClaimableStroops": "0",
+        "stakeWithdrawn": true,
+        "directPaidStroops": "300000000",
+        "claimedStroops": "300000000",
+        "withdrawnStroops": "300000000",
+        "netPrincipalStroops": "0"
+      },
+      {
+        "name": "demo-2",
+        "address": "GC62OLLAEPRKU5FZXNJS2QFOR65JBYI2L3O7YIHJNDPY7LYQP22TTUAN",
+        "missed": 0,
+        "finalStakeLeftStroops": "0",
+        "finalClaimableStroops": "0",
+        "stakeWithdrawn": true,
+        "directPaidStroops": "300000000",
+        "claimedStroops": "300000000",
+        "withdrawnStroops": "300000000",
+        "netPrincipalStroops": "0"
+      },
+      {
+        "name": "demo-3",
+        "address": "GDKO2XZ27LJGUFMGXRODYTLLKJZOA7BHF7LEWVQB2NNGLXFV2YSZ6G2F",
+        "missed": 1,
+        "finalStakeLeftStroops": "0",
+        "finalClaimableStroops": "0",
+        "stakeWithdrawn": true,
+        "directPaidStroops": "200000000",
+        "claimedStroops": "300000000",
+        "withdrawnStroops": "200000000",
+        "netPrincipalStroops": "0"
+      },
+      {
+        "name": "demo-4",
+        "address": "GC7Y47WM6GXJUHSEUM7GVTQFVQ6KDLVTRF77VEOK6PSSFJXRWJPH2TAN",
+        "missed": 0,
+        "finalStakeLeftStroops": "0",
+        "finalClaimableStroops": "0",
+        "stakeWithdrawn": true,
+        "directPaidStroops": "300000000",
+        "claimedStroops": "300000000",
+        "withdrawnStroops": "300000000",
+        "netPrincipalStroops": "0"
+      }
+    ]
+  }
+}
