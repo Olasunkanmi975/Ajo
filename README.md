@@ -1,10 +1,48 @@
 # Ajo
 
-Non-custodial rotating savings circles (ajo / esusu / susu) on Stellar Soroban, with stake-based default protection.
+Non-custodial rotating savings circles (ajo / esusu / susu) on Stellar Soroban, where locked collateral stakes guarantee every round recipient is paid in full.
 
-## Overview
+## Judge route (3 minutes)
 
-In a rotating savings circle, a group of `N` members contribute a fixed amount every round and one member receives the full pot (`contribution * (N - 1)`) each round until everyone has received once (the recipient does not pay in their own round). Ajo enforces the circle rules in a Soroban smart contract: every member locks a refundable collateral stake up front (`stake >= contribution * (max_members - 1)`), so if anyone misses a round, their stake covers it and the round's recipient is always credited in full. Payouts use pull-based `claim_payout` so a blocked recipient cannot stall settlement.
+**a) Open the live app** (or run locally in 30 seconds via [Run the web app](#run-the-web-app) below):
+- Live Testnet deployment: deploy from `web/` on Vercel (see [Deploy to Vercel](#deploy-to-vercel)) — pointed at live contract [`CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H`](https://stellar.expert/explorer/testnet/contract/CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H).
+
+**b) Inspect the featured completed circle (no wallet required):**
+1. On **Home**, click **View Circle #1 →** inside the **See it in action** card (or navigate directly to `/circles/1`).
+2. Confirm the page loads real on-chain Testnet data with no browser wallet connected:
+   - Status is **Completed**, `4 / 4` members, `30 XLM` payout per round.
+   - Member `#3` (`demo-3`) shows **Missed: 1** (deliberately skipped Round 2 and was covered from their locked stake); all other members show **Missed: 0**.
+   - Every recipient received the full `30 XLM` pot, all remaining stakes were withdrawn (`Stake left: 0 XLM`), and full transaction links are recorded in [docs/DEMO_RUN.md](docs/DEMO_RUN.md).
+
+**c) Optional hands-on test (~3 minutes, two Freighter Testnet accounts):**
+1. Install [Freighter](https://www.freighter.app/), switch the extension network to **Testnet**, and create two Testnet accounts (Account A and Account B), funding each with the **Friendbot** button inside Freighter. *Expected:* both accounts have `10,000 XLM` on Testnet and the app header shows your connected `G...` address with a green dot.
+2. On **Create**, enter **Members = `2`**, **Contribution = `10` XLM**, select the **"1 min test"** preset (`60s` round, `30s` grace), confirm required stake shows **`10 XLM`**, and click **Create circle on Testnet**. *Expected:* Freighter prompts to sign, a green toast appears with a Stellar Expert tx link, and you land on the new **Open** circle page.
+3. Click **Join circle (lock 10 XLM)** as Account A. *Expected:* Account A appears in Seat `#1` (`1 / 2` members, Status stays **Open**, **Leave & refund 10 XLM** is visible).
+4. Switch Freighter to **Account B** (the header pill updates automatically) and click **Join circle (lock 10 XLM)**. *Expected:* Status flips to **Active**, **Round 1 of 2** starts with Account A collecting, and the countdown to **Round end** begins.
+5. As Account B, click **Contribute 10 XLM**. *Expected:* progress bar reaches `1 / 1 (100%)` and Account B shows **Paid**; **Settle round 1** stays hidden until **Round end** reaches `Reached`.
+6. Once **Round end** reaches `Reached`, click **Settle round 1** (either account can settle). *Expected:* Round advances to **Round 2 of 2** (Account B collects and sees `"This round you collect, nothing to pay."`), and Account A has **Claimable: `10 XLM`**.
+7. Switch to Account A, click **Claim payout (10 XLM)**, then click **Contribute 10 XLM** for Round 2. *Expected:* Account A receives `10 XLM` and Round 2 progress reaches `100%`.
+8. Once Round 2's **Round end** reaches `Reached`, click **Settle round 2**, then have both accounts click **Withdraw stake (10 XLM)** (and Account B clicks **Claim payout (10 XLM)**). *Expected:* Status is **Completed**, both stakes return in full, and the contract holds `0 XLM` for the circle.
+
+---
+
+## How it works
+
+1. A group of `N` members (`2` to `30`) agrees on a fixed per-round **contribution**, a **round period**, and a **grace window**.
+2. Every member locks a refundable collateral **stake** up front when joining (`stake >= contribution * (N - 1)`). Once the `N`-th member joins, the circle activates.
+3. Each round, one member is the **recipient** (in join order) and pays nothing for that round. The other `N - 1` members contribute once each, building a pot of `contribution * (N - 1)`.
+4. **The stake guarantee:** Because every member collects once and pays in at most `N - 1` rounds, `contribution * (N - 1)` is the exact maximum any member can ever owe across the entire circle. If anyone misses a round, `settle_round` deducts one contribution from their locked stake after the grace window, so every round's recipient is **always** credited the full pot.
+5. Anyone can call `settle_round` once either everyone has paid and the round period has ended, or the grace window has elapsed.
+6. Recipients pull their credited payout via `claim_payout` (while `Active` or `Completed`), and once all `N` rounds finish, every member withdraws whatever remains of their stake via `withdraw_stake`.
+
+## Design decisions and limits
+
+- **Full collateralization (`stake >= contribution * (N - 1)`):** Eliminates insolvency mathematically — even if a member misses every single round, every recipient still receives 100% of the pot. *Trade-off:* higher upfront capital per member. Partial collateral with reputation is planned future work.
+- **Join-order payouts:** Payout order equals join order (`members: Vec<Address>`), keeping MVP rules transparent and deterministic without on-chain randomness.
+- **Pull payments (`claim_payout`):** `settle_round` credits `MemberState.claimable` instead of pushing tokens directly. If a recipient's account cannot receive transfers (for example, a frozen or revoked Stellar trustline), settlement still advances for everyone else and only that recipient's claim is affected.
+- **Relative round windows:** Each round starts when the previous round settles (`round_start`), preventing rushed circles before `round_end` and preventing late settlements from auto-slashing subsequent rounds.
+- **Bounded size (`MAX_MEMBERS = 30`):** Keeps worst-case 100%-default settlement loops comfortably within Soroban CPU/memory limits (verified in unit tests).
+- **Testnet only:** Deployed and configured exclusively for Stellar Testnet with native Testnet XLM SAC. No real funds are handled.
 
 ## Deployed Testnet Contract
 
@@ -46,7 +84,7 @@ Verified against official Stellar releases and Stellar Testnet (Protocol 30):
   - Windows (WinGet): `winget install --id Stellar.StellarCLI`
   - Or download the release archive from `https://github.com/stellar/stellar-cli/releases/tag/v30.1.0`
 - Node.js >= 18 and npm
-- [Freighter](https://www.freighter.app/) browser extension switched to **Stellar Testnet** (funded via Friendbot)
+- [Freighter](https://www.freighter.app/) browser extension switched to **Stellar Testnet** (optional — browsing circles works without a wallet)
 
 ## Build & Test Contract
 
@@ -66,7 +104,7 @@ Both scripts are cross-platform Node.js ES modules (Windows, macOS, and Linux). 
    ```bash
    npm run deploy:testnet
    ```
-2. Run a full 4-member demo circle on Testnet (10 XLM contribution, 30 XLM stake, with `demo-3` deliberately skipping Round 1 so default protection runs on-chain) and save transaction links to [deployments/testnet-demo-run.json](deployments/testnet-demo-run.json) and [docs/DEMO_RUN.md](docs/DEMO_RUN.md):
+2. Run a full 4-member demo circle on Testnet (10 XLM contribution, 30 XLM stake, with `demo-3` deliberately skipping Round 1 so default protection runs on-chain) and save transaction links + `VITE_DEMO_CIRCLE_ID` to [deployments/testnet-demo-run.json](deployments/testnet-demo-run.json), [docs/DEMO_RUN.md](docs/DEMO_RUN.md), and `web/.env`:
    ```bash
    npm run demo:testnet
    ```
@@ -84,13 +122,14 @@ Both scripts are cross-platform Node.js ES modules (Windows, macOS, and Linux). 
 
 From a clean clone:
 
-1. Create `web/.env` (automatically written if you ran `npm run deploy:testnet`, or point directly at the already-deployed Testnet contract):
+1. Create `web/.env` (automatically written if you ran `npm run deploy:testnet` and `npm run demo:testnet`, or point directly at our live Testnet contract):
    ```env
    VITE_STELLAR_NETWORK=testnet
    VITE_STELLAR_RPC_URL=https://soroban-testnet.stellar.org
    VITE_STELLAR_NETWORK_PASSPHRASE="Test SDF Network ; September 2015"
    VITE_AJO_CONTRACT_ID=CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H
    VITE_AJO_TOKEN_ID=CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC
+   VITE_DEMO_CIRCLE_ID=1
    ```
 2. Install dependencies and start the Vite dev server:
    ```bash
@@ -98,12 +137,31 @@ From a clean clone:
    npm install
    npm run dev
    ```
-3. Lint and verify a production build:
+3. Lint, build, and preview the production bundle:
    ```bash
    cd web
    npm run lint
    npm run build
+   npm run preview
    ```
+
+## Deploy to Vercel
+
+1. Import this GitHub repository in [Vercel](https://vercel.com/new).
+2. Configure the project settings:
+   - **Root Directory**: `web`
+   - **Framework Preset**: `Vite`
+   - **Build Command**: `npm run build`
+   - **Output Directory**: `dist`
+   - *(SPA routing for direct links like `/circles/1` is preconfigured in [web/vercel.json](web/vercel.json).)*
+3. Set the following **public** environment variables in Vercel (values come from [deployments/testnet.json](deployments/testnet.json) and [deployments/testnet-demo-run.json](deployments/testnet-demo-run.json)):
+   - `VITE_STELLAR_NETWORK` = `testnet`
+   - `VITE_STELLAR_RPC_URL` = `https://soroban-testnet.stellar.org`
+   - `VITE_STELLAR_NETWORK_PASSPHRASE` = `Test SDF Network ; September 2015`
+   - `VITE_AJO_CONTRACT_ID` = `CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H`
+   - `VITE_AJO_TOKEN_ID` = `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
+   - `VITE_DEMO_CIRCLE_ID` = `1`
+4. **Security rule:** Every `VITE_*` variable is bundled into public browser JavaScript. **Never place a secret key, mnemonic, or sponsor private key in any `VITE_` variable.**
 
 ## License
 

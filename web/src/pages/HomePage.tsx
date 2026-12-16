@@ -65,6 +65,31 @@ export function HomePage() {
         </div>
       </section>
 
+      {config.demoCircleId && (
+        <section className="featured-demo-card" aria-labelledby="featured-demo-heading">
+          <div className="featured-demo-copy">
+            <span className="featured-eyebrow">See it in action · No wallet required</span>
+            <h2 id="featured-demo-heading">Featured Testnet Circle #{config.demoCircleId}</h2>
+            <ul className="featured-lines">
+              <li>4 members joined with 10 XLM rounds and 30 XLM locked stakes.</li>
+              <li>
+                One member deliberately skipped a payment — their locked stake covered it
+                automatically on-chain.
+              </li>
+              <li>
+                Every recipient was still paid the full 30 XLM pot, and all unused stakes were
+                returned.
+              </li>
+            </ul>
+          </div>
+          <div className="featured-demo-cta">
+            <Link to={`/circles/${config.demoCircleId}`} className="btn btn-accent">
+              View Circle #{config.demoCircleId} →
+            </Link>
+          </div>
+        </section>
+      )}
+
       <section className="section-block" aria-labelledby="open-circles-heading">
         <div className="section-header">
           <div>

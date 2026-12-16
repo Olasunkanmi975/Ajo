@@ -308,7 +308,7 @@ export function CreateCirclePage() {
         <div className="form-actions">
           {!wallet.connected ? (
             <button type="button" className="btn btn-primary" onClick={() => void connect()}>
-              Connect Freighter to create
+              Connect wallet to continue
             </button>
           ) : (
             <button type="submit" className="btn btn-primary" disabled={!canSubmit}>

@@ -354,11 +354,42 @@ export function CircleDetailPage() {
         <h2 id="actions-heading">Available actions</h2>
 
         {!wallet.connected ? (
-          <div className="action-empty">
-            <p>Connect your Freighter wallet on Stellar Testnet to interact with this circle.</p>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => void connect()}>
-              Connect Freighter
-            </button>
+          <div className="action-disconnected">
+            <p className="action-note">
+              {circle.status === Status.Open
+                ? `This circle has ${emptySeats} open ${emptySeats === 1 ? 'seat' : 'seats'}. Connect your wallet to join or manage your seat.`
+                : circle.status === Status.Active
+                  ? 'Viewing live on-chain circle state in read-only mode. Connect your wallet to contribute, settle, or claim.'
+                  : 'This circle is completed. Connect your wallet to claim any payout or withdraw remaining stake.'}
+            </p>
+            <div className="action-buttons">
+              {circle.status === Status.Open && (
+                <button type="button" className="btn btn-primary" onClick={() => void connect()}>
+                  Connect wallet to continue
+                </button>
+              )}
+              {circle.status === Status.Active && (
+                <>
+                  <button type="button" className="btn btn-primary" onClick={() => void connect()}>
+                    Connect wallet to continue
+                  </button>
+                  {canSettleNow && (
+                    <button
+                      type="button"
+                      className="btn btn-accent"
+                      onClick={() => void connect()}
+                    >
+                      Settle round {(roundInfo?.round ?? 0) + 1} · Connect wallet
+                    </button>
+                  )}
+                </>
+              )}
+              {circle.status === Status.Completed && (
+                <button type="button" className="btn btn-secondary" onClick={() => void connect()}>
+                  Connect wallet to continue
+                </button>
+              )}
+            </div>
           </div>
         ) : wallet.wrongNetwork ? (
           <p className="action-note">Switch Freighter to Stellar Testnet to take actions.</p>

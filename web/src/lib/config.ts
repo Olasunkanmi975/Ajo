@@ -4,6 +4,7 @@ export interface AppConfig {
   networkPassphrase: string;
   contractId: string;
   tokenId: string;
+  demoCircleId: string | null;
   explorerTxBase: string;
   explorerContractBase: string;
 }
@@ -11,12 +12,20 @@ export interface AppConfig {
 const DEFAULT_RPC_URL = 'https://soroban-testnet.stellar.org';
 const DEFAULT_PASSPHRASE = 'Test SDF Network ; September 2015';
 
+function parseDemoCircleId(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  return BigInt(trimmed) > 0n ? trimmed : null;
+}
+
 export const config: AppConfig = {
   network: (import.meta.env.VITE_STELLAR_NETWORK || 'testnet').toLowerCase(),
   rpcUrl: import.meta.env.VITE_STELLAR_RPC_URL || DEFAULT_RPC_URL,
   networkPassphrase: import.meta.env.VITE_STELLAR_NETWORK_PASSPHRASE || DEFAULT_PASSPHRASE,
   contractId: (import.meta.env.VITE_AJO_CONTRACT_ID || '').trim(),
   tokenId: (import.meta.env.VITE_AJO_TOKEN_ID || '').trim(),
+  demoCircleId: parseDemoCircleId(import.meta.env.VITE_DEMO_CIRCLE_ID),
   explorerTxBase: 'https://stellar.expert/explorer/testnet/tx/',
   explorerContractBase: 'https://stellar.expert/explorer/testnet/contract/',
 };

@@ -14,6 +14,33 @@ import {
 const TESTNET_JSON_PATH = path.join(ROOT_DIR, 'deployments', 'testnet.json');
 const DEMO_JSON_PATH = path.join(ROOT_DIR, 'deployments', 'testnet-demo-run.json');
 const DEMO_MD_PATH = path.join(ROOT_DIR, 'docs', 'DEMO_RUN.md');
+const WEB_ENV_PATH = path.join(ROOT_DIR, 'web', '.env');
+
+function upsertEnvVar(filePath, key, value) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+  const lines = existing ? existing.split(/\r?\n/) : [];
+  const prefix = `${key}=`;
+  let replaced = false;
+  const next = lines.map((line) => {
+    if (line.startsWith(prefix)) {
+      replaced = true;
+      return `${prefix}${value}`;
+    }
+    return line;
+  });
+  if (!replaced) {
+    if (next.length > 0 && next[next.length - 1] !== '') {
+      next.push(`${prefix}${value}`);
+    } else if (next.length > 0) {
+      next[next.length - 1] = `${prefix}${value}`;
+    } else {
+      next.push(`${prefix}${value}`);
+    }
+  }
+  const output = `${next.filter((l, i, arr) => i < arr.length - 1 || l !== '').join('\n')}\n`;
+  fs.writeFileSync(filePath, output, 'utf8');
+}
 
 const CONTRIBUTION_STROOPS = 100_000_000n; // 10 XLM (7 decimals)
 const STAKE_STROOPS = 300_000_000n; // 30 XLM = exact min for 4 members
@@ -418,6 +445,7 @@ async function main() {
     contractId,
     tokenContractId,
     circleId,
+    VITE_DEMO_CIRCLE_ID: String(circleId),
     config: {
       maxMembers: MAX_MEMBERS,
       contributionStroops: CONTRIBUTION_STROOPS.toString(),
@@ -439,8 +467,11 @@ async function main() {
   fs.mkdirSync(path.dirname(DEMO_MD_PATH), { recursive: true });
   fs.writeFileSync(DEMO_MD_PATH, buildDemoMarkdown(report), 'utf8');
 
+  upsertEnvVar(WEB_ENV_PATH, 'VITE_DEMO_CIRCLE_ID', String(circleId));
+
   console.log(`\nSaved ${path.relative(ROOT_DIR, DEMO_JSON_PATH)}`);
   console.log(`Saved ${path.relative(ROOT_DIR, DEMO_MD_PATH)}`);
+  console.log(`Updated ${path.relative(ROOT_DIR, WEB_ENV_PATH)} with VITE_DEMO_CIRCLE_ID=${circleId}`);
 
   console.log('\n=== Final Member Summary ===');
   for (const s of memberSummaries) {

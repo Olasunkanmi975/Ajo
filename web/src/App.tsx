@@ -1,13 +1,32 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Header } from './components/Header';
 import { ToastContainer } from './components/ToastContainer';
 import { ToastProvider } from './context/ToastContext';
 import { WalletProvider } from './context/WalletContext';
 import { getConfigError } from './lib/config';
-import { CircleDetailPage } from './pages/CircleDetailPage';
-import { CreateCirclePage } from './pages/CreateCirclePage';
-import { HomePage } from './pages/HomePage';
-import { MyCirclesPage } from './pages/MyCirclesPage';
+
+const HomePage = lazy(() =>
+  import('./pages/HomePage').then((m) => ({ default: m.HomePage }))
+);
+const CreateCirclePage = lazy(() =>
+  import('./pages/CreateCirclePage').then((m) => ({ default: m.CreateCirclePage }))
+);
+const CircleDetailPage = lazy(() =>
+  import('./pages/CircleDetailPage').then((m) => ({ default: m.CircleDetailPage }))
+);
+const MyCirclesPage = lazy(() =>
+  import('./pages/MyCirclesPage').then((m) => ({ default: m.MyCirclesPage }))
+);
+
+function PageFallback() {
+  return (
+    <div className="state-box" role="status">
+      <div className="spinner" aria-hidden="true" />
+      <p>Loading page…</p>
+    </div>
+  );
+}
 
 export function App() {
   const configError = getConfigError();
@@ -25,13 +44,15 @@ export function App() {
                   <p>{configError}</p>
                 </div>
               ) : (
-                <Routes>
-                  <Route path="/" element={<HomePage />} />
-                  <Route path="/create" element={<CreateCirclePage />} />
-                  <Route path="/my-circles" element={<MyCirclesPage />} />
-                  <Route path="/circles/:id" element={<CircleDetailPage />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
+                <Suspense fallback={<PageFallback />}>
+                  <Routes>
+                    <Route path="/" element={<HomePage />} />
+                    <Route path="/create" element={<CreateCirclePage />} />
+                    <Route path="/my-circles" element={<MyCirclesPage />} />
+                    <Route path="/circles/:id" element={<CircleDetailPage />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Routes>
+                </Suspense>
               )}
             </main>
             <footer className="site-footer container">

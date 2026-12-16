@@ -6,6 +6,7 @@ interface ImportMetaEnv {
   readonly VITE_STELLAR_NETWORK_PASSPHRASE?: string;
   readonly VITE_AJO_CONTRACT_ID?: string;
   readonly VITE_AJO_TOKEN_ID?: string;
+  readonly VITE_DEMO_CIRCLE_ID?: string;
 }
 
 interface ImportMeta {
