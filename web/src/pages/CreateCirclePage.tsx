@@ -305,9 +305,24 @@ export function CreateCirclePage() {
           </div>
         )}
 
+        {!wallet.checking && !wallet.installed && (
+          <div className="inline-notice" role="status">
+            A Stellar wallet is needed to create a circle.{' '}
+            <a href="https://www.freighter.app/" target="_blank" rel="noreferrer">
+              Install Freighter
+            </a>{' '}
+            and switch it to Testnet to sign transactions.
+          </div>
+        )}
+
         <div className="form-actions">
           {!wallet.connected ? (
-            <button type="button" className="btn btn-primary" onClick={() => void connect()}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void connect()}
+              disabled={!wallet.checking && !wallet.installed}
+            >
               Connect wallet to continue
             </button>
           ) : (

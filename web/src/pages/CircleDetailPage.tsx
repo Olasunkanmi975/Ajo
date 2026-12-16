@@ -364,13 +364,23 @@ export function CircleDetailPage() {
             </p>
             <div className="action-buttons">
               {circle.status === Status.Open && (
-                <button type="button" className="btn btn-primary" onClick={() => void connect()}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void connect()}
+                  disabled={!wallet.checking && !wallet.installed}
+                >
                   Connect wallet to continue
                 </button>
               )}
               {circle.status === Status.Active && (
                 <>
-                  <button type="button" className="btn btn-primary" onClick={() => void connect()}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void connect()}
+                    disabled={!wallet.checking && !wallet.installed}
+                  >
                     Connect wallet to continue
                   </button>
                   {canSettleNow && (
@@ -378,6 +388,7 @@ export function CircleDetailPage() {
                       type="button"
                       className="btn btn-accent"
                       onClick={() => void connect()}
+                      disabled={!wallet.checking && !wallet.installed}
                     >
                       Settle round {(roundInfo?.round ?? 0) + 1} · Connect wallet
                     </button>
@@ -385,11 +396,25 @@ export function CircleDetailPage() {
                 </>
               )}
               {circle.status === Status.Completed && (
-                <button type="button" className="btn btn-secondary" onClick={() => void connect()}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void connect()}
+                  disabled={!wallet.checking && !wallet.installed}
+                >
                   Connect wallet to continue
                 </button>
               )}
             </div>
+            {!wallet.checking && !wallet.installed && (
+              <div className="inline-notice" role="status">
+                Viewing in read-only mode.{' '}
+                <a href="https://www.freighter.app/" target="_blank" rel="noreferrer">
+                  Install the Freighter extension
+                </a>{' '}
+                on Testnet to take actions on this circle.
+              </div>
+            )}
           </div>
         ) : wallet.wrongNetwork ? (
           <p className="action-note">Switch Freighter to Stellar Testnet to take actions.</p>

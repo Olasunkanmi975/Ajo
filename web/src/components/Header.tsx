@@ -24,10 +24,17 @@ export function Header() {
         </Link>
 
         <nav className="main-nav" aria-label="Primary navigation">
-          <NavLink to="/" end className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}>
+          <NavLink
+            to="/"
+            end
+            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+          >
             Home
           </NavLink>
-          <NavLink to="/create" className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}>
+          <NavLink
+            to="/create"
+            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+          >
             Create
           </NavLink>
           <NavLink
@@ -59,16 +66,6 @@ export function Header() {
           )}
         </div>
       </div>
-
-      {!wallet.checking && !wallet.installed && (
-        <div className="banner banner-warn container" role="alert">
-          <strong>Freighter wallet not found.</strong> You can browse circles, or{' '}
-          <a href="https://www.freighter.app/" target="_blank" rel="noreferrer">
-            install the Freighter extension
-          </a>{' '}
-          to create, join, and contribute on Stellar Testnet.
-        </div>
-      )}
 
       {!wallet.checking && wallet.installed && wallet.wrongNetwork && (
         <div className="banner banner-error container" role="alert">

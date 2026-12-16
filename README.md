@@ -161,6 +161,7 @@ From a clean clone:
    - `VITE_AJO_CONTRACT_ID` = `CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H`
    - `VITE_AJO_TOKEN_ID` = `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
    - `VITE_DEMO_CIRCLE_ID` = `1`
+   - `VITE_SITE_URL` *(optional)* = your production Vercel URL (used for Open Graph / Twitter preview links; falls back to `VERCEL_PROJECT_PRODUCTION_URL` or `https://ajo-stellar.vercel.app`)
 4. **Security rule:** Every `VITE_*` variable is bundled into public browser JavaScript. **Never place a secret key, mnemonic, or sponsor private key in any `VITE_` variable.**
 
 ## License

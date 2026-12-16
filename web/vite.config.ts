@@ -1,57 +1,76 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({
-  plugins: [react()],
-  define: {
-    global: 'globalThis',
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return undefined;
-          const normalized = id.replace(/\\/g, '/');
+const DEFAULT_SITE_URL = 'https://ajo-stellar.vercel.app';
 
-          if (
-            normalized.includes('/react/') ||
-            normalized.includes('/react-dom/') ||
-            normalized.includes('/react-router') ||
-            normalized.includes('/scheduler/')
-          ) {
-            return 'vendor-react';
-          }
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, '.', '');
+  const rawSiteUrl =
+    env.VITE_SITE_URL ||
+    (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : '') ||
+    DEFAULT_SITE_URL;
+  const siteUrl = rawSiteUrl.replace(/\/+$/, '');
 
-          if (normalized.includes('/@stellar/freighter-api/')) {
-            return 'stellar-freighter';
-          }
+  return {
+    plugins: [
+      react(),
+      {
+        name: 'inject-site-url',
+        transformIndexHtml(html) {
+          return html.replace(/%SITE_URL%/g, siteUrl);
+        },
+      },
+    ],
+    define: {
+      global: 'globalThis',
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            const normalized = id.replace(/\\/g, '/');
 
-          if (
-            normalized.includes('/@stellar/stellar-sdk/lib/esm/xdr/') ||
-            normalized.includes('/@stellar/stellar-sdk/lib/esm/base/strkey.js') ||
-            normalized.includes('/@stellar/stellar-sdk/lib/esm/base/util/base64.js') ||
-            normalized.includes('/@stellar/stellar-sdk/lib/esm/base/util/checksum.js') ||
-            normalized.includes('/@stellar/js-xdr/')
-          ) {
-            return 'stellar-xdr';
-          }
+            if (
+              normalized.includes('/react/') ||
+              normalized.includes('/react-dom/') ||
+              normalized.includes('/react-router') ||
+              normalized.includes('/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
 
-          if (normalized.includes('/@stellar/stellar-sdk/')) {
-            return 'stellar-sdk';
-          }
+            if (normalized.includes('/@stellar/freighter-api/')) {
+              return 'stellar-freighter';
+            }
 
-          if (
-            normalized.includes('/@noble/') ||
-            normalized.includes('/@exodus/') ||
-            normalized.includes('/bignumber.js/') ||
-            normalized.includes('/buffer/')
-          ) {
-            return 'vendor-crypto';
-          }
+            if (
+              normalized.includes('/@stellar/stellar-sdk/lib/esm/xdr/') ||
+              normalized.includes('/@stellar/stellar-sdk/lib/esm/base/strkey.js') ||
+              normalized.includes('/@stellar/stellar-sdk/lib/esm/base/util/base64.js') ||
+              normalized.includes('/@stellar/stellar-sdk/lib/esm/base/util/checksum.js') ||
+              normalized.includes('/@stellar/js-xdr/')
+            ) {
+              return 'stellar-xdr';
+            }
 
-          return 'vendor-misc';
+            if (normalized.includes('/@stellar/stellar-sdk/')) {
+              return 'stellar-sdk';
+            }
+
+            if (
+              normalized.includes('/@noble/') ||
+              normalized.includes('/@exodus/') ||
+              normalized.includes('/bignumber.js/') ||
+              normalized.includes('/buffer/')
+            ) {
+              return 'vendor-crypto';
+            }
+
+            return 'vendor-misc';
+          },
         },
       },
     },
-  },
+  };
 });

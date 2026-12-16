@@ -7,6 +7,7 @@ interface ImportMetaEnv {
   readonly VITE_AJO_CONTRACT_ID?: string;
   readonly VITE_AJO_TOKEN_ID?: string;
   readonly VITE_DEMO_CIRCLE_ID?: string;
+  readonly VITE_SITE_URL?: string;
 }
 
 interface ImportMeta {

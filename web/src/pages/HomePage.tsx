@@ -30,26 +30,40 @@ export function HomePage() {
     void load();
   }, [load]);
 
+  const demoPath = config.demoCircleId ? `/circles/${config.demoCircleId}` : null;
+
   return (
     <div className="page-stack">
       <section className="hero-card">
         <div className="hero-eyebrow">Non-custodial rotating savings on Stellar</div>
         <h1 className="hero-title">Save together, without trusting a middleman.</h1>
         <p className="hero-copy">
-          Ajo brings traditional rotating savings circles (ajo, esusu, susu) on-chain: members
-          contribute a fixed amount each round and take turns receiving the full pot. A Soroban
-          smart contract holds the funds, covers missed payments automatically from collateral, and
-          returns unused stakes when the circle finishes.
+          Pool fixed contributions with a group and take turns receiving the full pot on Stellar
+          Soroban. Every member locks a refundable stake up front so missed payments are covered
+          automatically.
         </p>
         <p className="guarantee-line">Every payout is backed by locked stakes.</p>
 
         <div className="hero-actions">
-          <Link to="/create" className="btn btn-primary">
-            Create circle
-          </Link>
-          <Link to="/my-circles" className="btn btn-secondary">
-            My circles
-          </Link>
+          {demoPath ? (
+            <>
+              <Link to={demoPath} className="btn btn-primary">
+                See a live example
+              </Link>
+              <Link to="/create" className="btn btn-secondary">
+                Create circle
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link to="/create" className="btn btn-primary">
+                Create circle
+              </Link>
+              <Link to="/my-circles" className="btn btn-secondary">
+                My circles
+              </Link>
+            </>
+          )}
         </div>
 
         <div className="hero-footnote">
@@ -65,7 +79,37 @@ export function HomePage() {
         </div>
       </section>
 
-      {config.demoCircleId && (
+      <section className="how-strip" aria-label="How it works">
+        <div className="how-step">
+          <span className="how-num" aria-hidden="true">
+            1
+          </span>
+          <div>
+            <strong>Join and lock your stake</strong>
+            <p>Lock a refundable stake covering the most you could owe.</p>
+          </div>
+        </div>
+        <div className="how-step">
+          <span className="how-num" aria-hidden="true">
+            2
+          </span>
+          <div>
+            <strong>Everyone pays each round</strong>
+            <p>Every member except the round&apos;s collector pays the fixed amount.</p>
+          </div>
+        </div>
+        <div className="how-step">
+          <span className="how-num" aria-hidden="true">
+            3
+          </span>
+          <div>
+            <strong>One member collects each round</strong>
+            <p>Missed payments are covered from stakes, so payouts are always full.</p>
+          </div>
+        </div>
+      </section>
+
+      {demoPath && config.demoCircleId && (
         <section className="featured-demo-card" aria-labelledby="featured-demo-heading">
           <div className="featured-demo-copy">
             <span className="featured-eyebrow">See it in action · No wallet required</span>
@@ -83,7 +127,7 @@ export function HomePage() {
             </ul>
           </div>
           <div className="featured-demo-cta">
-            <Link to={`/circles/${config.demoCircleId}`} className="btn btn-accent">
+            <Link to={demoPath} className="btn btn-accent">
               View Circle #{config.demoCircleId} →
             </Link>
           </div>
