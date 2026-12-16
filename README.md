@@ -5,7 +5,17 @@
 Non-custodial rotating savings circles (ajo / esusu / susu) on Stellar Soroban, where locked collateral stakes guarantee every round recipient is paid in full.
 
 - **Demo video:** *(link coming soon)*
-- **Screenshots:** *(screenshots coming soon)*
+
+## Screenshots
+
+![Ajo home screen on Stellar Testnet showing the stake guarantee, three-step overview, and featured Circle #1](docs/screenshots/home.png)
+*Home screen showing the stake guarantee, three-step overview, and featured Testnet demo circle.*
+
+![Completed Circle #1 detail page with 4 members, Member #3 showing 1 missed round covered from stake, and all stakes withdrawn](docs/screenshots/demo-circle.png)
+*Completed demo Circle #1 where Seat #3 missed Round 2, their stake covered it automatically, and every recipient collected the full 30 XLM pot.*
+
+![Create a savings circle form with 4 members, 10 XLM contribution, 2 min demo preset, and 30 XLM required locked stake](docs/screenshots/create-circle.png)
+*Create circle screen with schedule presets and live required-stake calculation.*
 
 ## The problem
 
@@ -46,6 +56,8 @@ Ajo removes the trust requirement by moving the rules, escrow, and collateral in
 6. Recipients pull their credited payout via `claim_payout` (while `Active` or `Completed`), and once all `N` rounds finish, every member withdraws whatever remains of their stake via `withdraw_stake`.
 
 ## Design decisions and limits
+
+*(Full architecture notes in [docs/DESIGN.md](docs/DESIGN.md).)*
 
 ### Design decisions
 - **Full collateralization (`stake >= contribution * (N - 1)`):** Eliminates insolvency mathematically — even if a member misses every single round, every recipient still receives 100% of the pot. *Trade-off:* higher upfront capital per member.
@@ -115,7 +127,7 @@ Verified against official Stellar releases and Stellar Testnet (Protocol 30):
   ```
 - Stellar CLI `v30.1.0`:
   - Windows (WinGet): `winget install --id Stellar.StellarCLI`
-  - Or download the release archive from `https://github.com/stellar/stellar-cli/releases/tag/v30.1.0`
+  - Or download the release archive from [stellar-cli v30.1.0](https://github.com/stellar/stellar-cli/releases/tag/v30.1.0)
 - Node.js >= 18 and npm
 - [Freighter](https://www.freighter.app/) browser extension switched to **Stellar Testnet** (optional — browsing circles works without a wallet)
 
@@ -157,7 +169,7 @@ Both scripts are cross-platform Node.js ES modules (Windows, macOS, and Linux). 
 
 From a clean clone:
 
-1. Create `web/.env` (automatically written if you ran `npm run deploy:testnet` and `npm run demo:testnet`, or point directly at our live Testnet contract):
+1. Create `web/.env` (see [.env.example](.env.example); automatically written if you ran `npm run deploy:testnet` and `npm run demo:testnet`, or point directly at our live Testnet contract):
    ```env
    VITE_STELLAR_NETWORK=testnet
    VITE_STELLAR_RPC_URL=https://soroban-testnet.stellar.org
