@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, Vec};
+use soroban_sdk::{contracterror, contractevent, contracttype, Address, Vec};
 
 /// Lifecycle state of a rotating savings circle.
 #[contracttype]
@@ -85,4 +85,44 @@ pub enum AjoError {
     CircleNotCompleted = 14,
     StakeAlreadyWithdrawn = 15,
     ArithmeticOverflow = 16,
+}
+
+/// Emitted when a new circle is created.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CircleCreated {
+    #[topic]
+    pub circle_id: u64,
+    pub creator: Address,
+    pub token: Address,
+    pub max_members: u32,
+    pub contribution: i128,
+    pub stake: i128,
+    pub period_secs: u64,
+    pub grace_secs: u64,
+}
+
+/// Emitted when a member joins an open circle (and whether joining activated it).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberJoined {
+    #[topic]
+    pub circle_id: u64,
+    #[topic]
+    pub member: Address,
+    pub member_count: u32,
+    pub activated: bool,
+    pub start_time: u64,
+}
+
+/// Emitted when a member leaves an open circle and receives their stake refund.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberLeft {
+    #[topic]
+    pub circle_id: u64,
+    #[topic]
+    pub member: Address,
+    pub stake_refunded: i128,
+    pub member_count: u32,
 }

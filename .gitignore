@@ -1,6 +1,7 @@
 # Rust / Cargo / Soroban
 /target/
 contracts/*/target/
+contracts/*/test_snapshots/
 **/*.rs.bk
 *.wasm
 
