@@ -4,9 +4,9 @@ Verified end-to-end 4-member rotating savings circle on Stellar Testnet with a d
 
 ## Run Summary
 
-- **Run timestamp**: 2026-12-16T10:36:20.221Z
+- **Run timestamp**: 2026-12-16T12:39:19.429Z
 - **Network**: testnet
-- **Contract ID**: `CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H`
+- **Contract ID**: `CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR`
 - **Token (Native XLM SAC)**: `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
 - **Circle ID**: `1`
 - **Parameters**: 4 members, 10 XLM contribution/round, 30 XLM stake, 30s period, 20s grace
@@ -25,31 +25,31 @@ Verified end-to-end 4-member rotating savings circle on Stellar Testnet with a d
 
 | # | Step | Actor | Tx Hash |
 | ---: | --- | --- | --- |
-| 1 | Create circle #1 | `demo-1` | [650dc0eb2387...](https://stellar.expert/explorer/testnet/tx/650dc0eb2387831d5c9a9cd7c164733312b01f193b90d1258e4b4498703f1239) |
-| 2 | demo-1 joins circle #1 | `demo-1` | [8f94b34f127b...](https://stellar.expert/explorer/testnet/tx/8f94b34f127ba4832df5db94815cb857aadf8be2c899b2ef987795dbfc9c3867) |
-| 3 | demo-2 joins circle #1 | `demo-2` | [e881825e5afc...](https://stellar.expert/explorer/testnet/tx/e881825e5afc2e096e7794c539100fd6e7ff0bd1ba7360c4dafcaa7149daf88c) |
-| 4 | demo-3 joins circle #1 | `demo-3` | [540b1abbf876...](https://stellar.expert/explorer/testnet/tx/540b1abbf876502a20be7300b7e5f1712e1e25f14d2ea5b518dc20590873ca80) |
-| 5 | demo-4 joins circle #1 | `demo-4` | [36639f373f40...](https://stellar.expert/explorer/testnet/tx/36639f373f405e459312f65c9dbe6de01e83620e5c89d632aed2df20f45460c8) |
-| 6 | Round 0: demo-2 contributes 10 XLM | `demo-2` | [6a1d6489fae4...](https://stellar.expert/explorer/testnet/tx/6a1d6489fae42bc4c05fac38ddd77f888143ea6e87568e77ea7b88fda7c1f7cf) |
-| 7 | Round 0: demo-3 contributes 10 XLM | `demo-3` | [ce7b21a7ab2a...](https://stellar.expert/explorer/testnet/tx/ce7b21a7ab2a754461ce98261a62580948a1dc2cea79cfee6224f1a7e7255a09) |
-| 8 | Round 0: demo-4 contributes 10 XLM | `demo-4` | [b8d243aded30...](https://stellar.expert/explorer/testnet/tx/b8d243aded308ed25e7cb3db4917108256cf510fa40215734663c2b004ad00ee) |
-| 9 | Round 0: settle_round (recipient=demo-1) | `demo-1` | [94fdc49818c8...](https://stellar.expert/explorer/testnet/tx/94fdc49818c86d2006badf96de88c544c49ef4c8b3e1b47200abff02b8d98557) |
-| 10 | Round 1: demo-1 contributes 10 XLM | `demo-1` | [d522127ac391...](https://stellar.expert/explorer/testnet/tx/d522127ac391854f04246d75b8cf13d15165290aa6b56b4de64429fa70a21b64) |
-| 11 | Round 1: demo-4 contributes 10 XLM | `demo-4` | [3db599c0a07c...](https://stellar.expert/explorer/testnet/tx/3db599c0a07c44f39a109af2dfd4d01b60dd49b757b2f1a8e43cfa811b5a1287) |
-| 12 | Round 1: settle_round (recipient=demo-2, 1 covered from stake) | `demo-1` | [03a49c6494c6...](https://stellar.expert/explorer/testnet/tx/03a49c6494c6bf35125bf2523e8f2dc11c09a0531ba514f3ea43b73a1b69357f) |
-| 13 | Round 2: demo-1 contributes 10 XLM | `demo-1` | [09e91584d1f9...](https://stellar.expert/explorer/testnet/tx/09e91584d1f9607d65993886356a7b4be11e8e8ea6c035e9a55c5c4ea257a645) |
-| 14 | Round 2: demo-2 contributes 10 XLM | `demo-2` | [5effdbd7fbab...](https://stellar.expert/explorer/testnet/tx/5effdbd7fbab21ea71d16a0432cc0f7ba87c93ce20adf8b91dd4033e0460c1e8) |
-| 15 | Round 2: demo-4 contributes 10 XLM | `demo-4` | [6a2a914e23cc...](https://stellar.expert/explorer/testnet/tx/6a2a914e23ccb0f119c0732c5801b8ccffefa904b5f2186be3cc4bccd4390ce0) |
-| 16 | Round 2: settle_round (recipient=demo-3) | `demo-1` | [fc01dbf20dd7...](https://stellar.expert/explorer/testnet/tx/fc01dbf20dd769f78d4c7076bf04ff5f7570410b66377d9b9f10d9e0d2510342) |
-| 17 | Round 3: demo-1 contributes 10 XLM | `demo-1` | [27bfc97e1506...](https://stellar.expert/explorer/testnet/tx/27bfc97e15068a259f21a8b17fc4ddf44e2f14fa84b10aa6ea61a3847b0e5aa6) |
-| 18 | Round 3: demo-2 contributes 10 XLM | `demo-2` | [138ac19a7ea2...](https://stellar.expert/explorer/testnet/tx/138ac19a7ea26afeeec637f6ff0fa032c4c9109f298c34dbf54a473c54fc1fa2) |
-| 19 | Round 3: demo-3 contributes 10 XLM | `demo-3` | [2cc7e1cc85be...](https://stellar.expert/explorer/testnet/tx/2cc7e1cc85be33f86b948b309420faf5145faf0474db7358a9a2817b5bec8b6a) |
-| 20 | Round 3: settle_round (recipient=demo-4) | `demo-1` | [15dfb11d5317...](https://stellar.expert/explorer/testnet/tx/15dfb11d531724fb546191f800845d5a73e32b1f680d5d92fe86e2a4e5ea1b7f) |
-| 21 | demo-1 claims payout (30 XLM) | `demo-1` | [3cea8612c793...](https://stellar.expert/explorer/testnet/tx/3cea8612c7930d0030764ea971182fe61c771d1e36d514a6f4ef4e85426fbfc4) |
-| 22 | demo-2 claims payout (30 XLM) | `demo-2` | [f0e460b2243d...](https://stellar.expert/explorer/testnet/tx/f0e460b2243dadb1cbead2912b8afd7a3c990d185049ce57b2ed12fd943c7aa5) |
-| 23 | demo-3 claims payout (30 XLM) | `demo-3` | [7fa47acc1ae3...](https://stellar.expert/explorer/testnet/tx/7fa47acc1ae37a891f33cf47a7a8b61d8ab46ed0af016c7ca027ba37157b7be1) |
-| 24 | demo-4 claims payout (30 XLM) | `demo-4` | [7bb0dd60bbf0...](https://stellar.expert/explorer/testnet/tx/7bb0dd60bbf08aa8cbd795e796536c55f0172224fcebf5648386b97cc45070d9) |
-| 25 | demo-1 withdraws stake (30 XLM) | `demo-1` | [0ae23ea4fd14...](https://stellar.expert/explorer/testnet/tx/0ae23ea4fd14b06a2d2735f04954e65eaf30e1041e329157e0affaa44f46a616) |
-| 26 | demo-2 withdraws stake (30 XLM) | `demo-2` | [7ecbde5f76ab...](https://stellar.expert/explorer/testnet/tx/7ecbde5f76abb4490acbb2f3a0568458e131c7f25e9778c7bd16a65de7495367) |
-| 27 | demo-3 withdraws stake (20 XLM) | `demo-3` | [a4ff9be251de...](https://stellar.expert/explorer/testnet/tx/a4ff9be251de29df8f39fe7f51f8d1a74f8c3ada94340edaf72902d0e94541f5) |
-| 28 | demo-4 withdraws stake (30 XLM) | `demo-4` | [c55304d8c286...](https://stellar.expert/explorer/testnet/tx/c55304d8c286b58c3a9cc1be75caeaef2ee02209e7f627252be50886cbfa56df) |
+| 1 | Create circle #1 | `demo-1` | [4febbbafbb7c...](https://stellar.expert/explorer/testnet/tx/4febbbafbb7cf50fb97789d8f7fafbfb7bb93cdf3b56e1f3b37fb04ecf6f8af8) |
+| 2 | demo-1 joins circle #1 | `demo-1` | [378e1bee9f46...](https://stellar.expert/explorer/testnet/tx/378e1bee9f468fd6ec47a877efe9ffb5cf3d67466fb44d5338c63ce7a68106fc) |
+| 3 | demo-2 joins circle #1 | `demo-2` | [c2aabe4f9a5c...](https://stellar.expert/explorer/testnet/tx/c2aabe4f9a5cf59bb35bd811be5812650daba99235feccbc500e926279923ed2) |
+| 4 | demo-3 joins circle #1 | `demo-3` | [d44eed04bf01...](https://stellar.expert/explorer/testnet/tx/d44eed04bf01140cc7d83fd87395f3468ceeaefe6b253c12409d312a7f7fe6b5) |
+| 5 | demo-4 joins circle #1 | `demo-4` | [996b0369dcad...](https://stellar.expert/explorer/testnet/tx/996b0369dcad3241143f627f3f38b1a7e8077a4fa0d9c3162d00adf0b8795dde) |
+| 6 | Round 0: demo-2 contributes 10 XLM | `demo-2` | [f9951723a1ec...](https://stellar.expert/explorer/testnet/tx/f9951723a1ec5c4773ca9c98d667e3a59b5fb73b925cc16dc4f4b75d31436962) |
+| 7 | Round 0: demo-3 contributes 10 XLM | `demo-3` | [fe59c021e33b...](https://stellar.expert/explorer/testnet/tx/fe59c021e33b423acee5d979f6685deb6ef370f182bb2c5a358c1ca389c14648) |
+| 8 | Round 0: demo-4 contributes 10 XLM | `demo-4` | [8bdd6f70858d...](https://stellar.expert/explorer/testnet/tx/8bdd6f70858dcab72e88f7a9ecf57351bb096456c142e02da39e7f80bb9b20e0) |
+| 9 | Round 0: settle_round (recipient=demo-1) | `demo-1` | [dc371db50b34...](https://stellar.expert/explorer/testnet/tx/dc371db50b34be951030771ab6ef598ee97bbca0fc771c644572fad7cee50a53) |
+| 10 | Round 1: demo-1 contributes 10 XLM | `demo-1` | [7d15ac2a007b...](https://stellar.expert/explorer/testnet/tx/7d15ac2a007b8f4a683fc8576c75978fe31ebe9cb05bd9076dc4484d827a533b) |
+| 11 | Round 1: demo-4 contributes 10 XLM | `demo-4` | [56e38f8f3931...](https://stellar.expert/explorer/testnet/tx/56e38f8f39318a75cb593014499f7a5b9d316179e993d43015250daeace2d7ed) |
+| 12 | Round 1: settle_round (recipient=demo-2, 1 covered from stake) | `demo-1` | [7a2029cdc939...](https://stellar.expert/explorer/testnet/tx/7a2029cdc93900d07630783ed97549bf015d0cacf44fc0020cfc6fa765b1b674) |
+| 13 | Round 2: demo-1 contributes 10 XLM | `demo-1` | [19b89cdac33d...](https://stellar.expert/explorer/testnet/tx/19b89cdac33de7902a6670b23f3911eefba1e8058ddfdaa30e4addde2ce01a40) |
+| 14 | Round 2: demo-2 contributes 10 XLM | `demo-2` | [2f764eed1490...](https://stellar.expert/explorer/testnet/tx/2f764eed1490e7e57dfafd30c58a3a3c7a703b5ce72bbe6f0e09838ea7aa32ca) |
+| 15 | Round 2: demo-4 contributes 10 XLM | `demo-4` | [83f9a7278390...](https://stellar.expert/explorer/testnet/tx/83f9a72783904743f1d60f4961d90bc9a494a00ff28053c5d5f14a11a30776df) |
+| 16 | Round 2: settle_round (recipient=demo-3) | `demo-1` | [b5961166bf13...](https://stellar.expert/explorer/testnet/tx/b5961166bf13e9f019d967df789df9267eaa05930449a6a1e398aaea189282d9) |
+| 17 | Round 3: demo-1 contributes 10 XLM | `demo-1` | [a607df93b89a...](https://stellar.expert/explorer/testnet/tx/a607df93b89a061a9570a9648bee8e7bb8ba0e2ffa316c17d0b0da298d4ed372) |
+| 18 | Round 3: demo-2 contributes 10 XLM | `demo-2` | [5265878e8645...](https://stellar.expert/explorer/testnet/tx/5265878e864539e99a4ab533f74053da145a4725aa523599691c39688f5552eb) |
+| 19 | Round 3: demo-3 contributes 10 XLM | `demo-3` | [9530a2d54087...](https://stellar.expert/explorer/testnet/tx/9530a2d5408779f30f42177e52c4e7a40a04733e3f3ce72b8331ab9073c952d9) |
+| 20 | Round 3: settle_round (recipient=demo-4) | `demo-1` | [3a27d2b30f18...](https://stellar.expert/explorer/testnet/tx/3a27d2b30f18b5f50bf379e1be53ca424349785a68522df7a0acc71da6d4c65f) |
+| 21 | demo-1 claims payout (30 XLM) | `demo-1` | [101dc667369d...](https://stellar.expert/explorer/testnet/tx/101dc667369d1313c4c39618edbcb0e21e5047d995b9618897b1656b6eb7ba25) |
+| 22 | demo-2 claims payout (30 XLM) | `demo-2` | [7007be6db3c1...](https://stellar.expert/explorer/testnet/tx/7007be6db3c1e978b4af342c0630a1f5f62941143a674746725ba4fa9b51a6e2) |
+| 23 | demo-3 claims payout (30 XLM) | `demo-3` | [a603c4f0599f...](https://stellar.expert/explorer/testnet/tx/a603c4f0599feda427afaca2a98daf096baeb3fdab97376a8750c12d5f94cf28) |
+| 24 | demo-4 claims payout (30 XLM) | `demo-4` | [027220a64746...](https://stellar.expert/explorer/testnet/tx/027220a64746bb363f62e6284eb171dffff9ee129d3d9382f602875597a0aaaf) |
+| 25 | demo-1 withdraws stake (30 XLM) | `demo-1` | [8797435c79cd...](https://stellar.expert/explorer/testnet/tx/8797435c79cd2bd3ee9db8d29006eac90a9bfca126ad453108fc7b3fb2179b1f) |
+| 26 | demo-2 withdraws stake (30 XLM) | `demo-2` | [8f09e080546a...](https://stellar.expert/explorer/testnet/tx/8f09e080546af120eda2199f810936308975da960c53baa83b14790edc224a91) |
+| 27 | demo-3 withdraws stake (20 XLM) | `demo-3` | [ecc44a0871d2...](https://stellar.expert/explorer/testnet/tx/ecc44a0871d26f376ec32b6cbf09ff9a66224ba09a073708e6485bdfc9086255) |
+| 28 | demo-4 withdraws stake (30 XLM) | `demo-4` | [954ec4b43604...](https://stellar.expert/explorer/testnet/tx/954ec4b436042cc864a777760b7c33116c8aa14d66168e3b259227e4d5e06c06) |

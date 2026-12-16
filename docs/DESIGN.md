@@ -22,9 +22,10 @@
    - Recipients withdraw their payout via `claim_payout(circle_id, member)` while the circle is `Active` or `Completed` (setting `claimable = 0` before transferring and emitting `PayoutClaimed`).
    - This prevents a recipient whose account cannot receive tokens (e.g., revoked/frozen trustline) from blocking `settle_round` for the rest of the circle.
    - Contract token balance invariant for a circle: `sum(stake_left) + current_round_contributions + sum(claimable)`.
-8. **Permissionless settlement & TTL maintenance**:
+8. **Permissionless settlement & persistent storage TTL policy**:
    - Any caller may invoke `settle_round(circle_id)` once settlement conditions are met.
-   - Any caller may invoke `extend_ttl(circle_id)` to bump the persistent TTL of the circle entry, every member entry, active-round paid flags, and the contract instance.
+   - Persistent storage entries (`NextId`, `Circle`, `Member`, `Paid`) and the contract instance use a **90-day target TTL** (`90 * 17,280 = 1,555,200` ledgers at ~5s/ledger) with a **60-day extension threshold** (`60 * 17,280 = 1,036,800` ledgers). Every write path automatically extends TTL whenever fewer than 60 days remain.
+   - Any caller may also invoke `extend_ttl(circle_id)` permissionlessly to bump the circle entry, every member entry, active-round paid flags, and the contract instance back up to the 90-day target (for example, during long monthly circles).
 9. **Off-contract fee sponsorship**: Transaction fee sponsorship is handled off-contract via fee-bump transactions or smart-account relayers, keeping the contract logic independent of wallet UX.
 
 ## Toolchain & Protocol Pins (2026-12-16)

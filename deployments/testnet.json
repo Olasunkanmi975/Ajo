@@ -2,12 +2,12 @@
   "network": "testnet",
   "networkPassphrase": "Test SDF Network ; September 2015",
   "rpcUrl": "https://soroban-testnet.stellar.org",
-  "contractId": "CAVGTQU5SEJKWJBDFPS7EARY6MMHFGK2Q576KM7N4VAC2QLN4ZK46N4H",
-  "wasmHash": "901a0a4e97940d6798ac3720c6b55df4177fc162af8ac2900ce5454c8988dac7",
+  "contractId": "CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR",
+  "wasmHash": "f11c81ebe6f124725c31080f62d3065d0821fdf7cfdcfa9632c78a9d5d35811f",
   "tokenContractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-  "deployTxHash": "b8cd14e841c1be95fe34b79da007f49d7504b83284b6b53c9619e35205684bf6",
-  "instanceTtlExtendTxHash": "2a0e7e69eff540398d24458dee7ca40581f6837a10db74aeaa7eabacc5d23adc",
-  "wasmTtlExtendTxHash": "b179f103260b0623866fbe0532d7fa946c3582ac0a6e91fc09b2e8e4f77ee811",
+  "deployTxHash": "8cc1b60e7ae486726c9d5fb104a4415a82528a8c491e134cd034e1b8f420e9db",
+  "instanceTtlExtendTxHash": "ec74222a4847f6b270008c7c65c8af5364c91990426df8a26b0cbb2987b6cddb",
+  "wasmTtlExtendTxHash": "ee8c615a13b0c9fdc8c42a6868d98b0ed5750eb26b187b55294fff32428a14c5",
   "maxLedgersToExtend": 3110399,
-  "deployedAt": "2026-12-16T10:30:44.448Z"
+  "deployedAt": "2026-12-16T12:34:18.956Z"
 }

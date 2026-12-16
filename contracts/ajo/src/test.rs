@@ -1841,7 +1841,9 @@ fn extend_ttl_bumps_circle_members_and_instance_permissionlessly() {
     f.client.join(&id, &m2);
     f.client.contribute(&id, &m1);
 
-    f.env.ledger().set_sequence_number(100_100);
+    // Advance by ~45 days so remaining TTL (~45 days) drops below the 60-day threshold.
+    let forty_five_days = 45 * storage::DAY_IN_LEDGERS;
+    f.env.ledger().set_sequence_number(100 + forty_five_days);
 
     f.env.as_contract(&f.contract_id, || {
         assert!(
@@ -1889,6 +1891,129 @@ fn extend_ttl_bumps_circle_members_and_instance_permissionlessly() {
                 .persistent()
                 .get_ttl(&DataKey::Paid(id, 0, m1.clone())),
             storage::PERSISTENT_BUMP_AMOUNT
+        );
+    });
+}
+
+#[test]
+fn write_after_45_days_keeps_entries_alive_and_extends_ttl() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+    let contribution: i128 = 10_000_000;
+    let stake: i128 = 20_000_000;
+    let period_secs: u64 = 45 * 86_400;
+    let grace_secs: u64 = 86_400;
+    let start_ts: u64 = 1_700_000_000;
+
+    f.env.ledger().with_mut(|l| {
+        l.sequence_number = 100;
+        l.timestamp = start_ts;
+    });
+
+    let id = f.client.create_circle(
+        &creator,
+        &f.token_id,
+        &3,
+        &contribution,
+        &stake,
+        &period_secs,
+        &grace_secs,
+    );
+
+    let m0 = mint_member(&f, 50_000_000);
+    let m1 = mint_member(&f, 50_000_000);
+    let m2 = mint_member(&f, 50_000_000);
+
+    f.client.join(&id, &m0);
+    f.client.join(&id, &m1);
+    f.client.join(&id, &m2);
+
+    // Advance ledger sequence by ~45 days (~777,600 ledgers) so ~45 days remain (< 60-day threshold).
+    let forty_five_days_ledgers = 45 * storage::DAY_IN_LEDGERS;
+    f.env.ledger().with_mut(|l| {
+        l.sequence_number = 100 + forty_five_days_ledgers;
+        l.timestamp = start_ts + period_secs + grace_secs;
+    });
+
+    // Entries still exist and have dropped below the 60-day threshold.
+    f.env.as_contract(&f.contract_id, || {
+        assert!(
+            f.env.storage().persistent().get_ttl(&DataKey::Circle(id))
+                < storage::PERSISTENT_LIFETIME_THRESHOLD
+        );
+        for m in [&m0, &m1, &m2] {
+            assert!(
+                f.env
+                    .storage()
+                    .persistent()
+                    .get_ttl(&DataKey::Member(id, m.clone()))
+                    < storage::PERSISTENT_LIFETIME_THRESHOLD
+            );
+        }
+    });
+
+    // Performing settle_round writes Circle and every unpaid/recipient MemberState, extending TTL to 90 days.
+    f.client.settle_round(&id);
+
+    let circle = f.client.get_circle(&id);
+    assert_eq!(circle.current_round, 1);
+
+    f.env.as_contract(&f.contract_id, || {
+        assert_eq!(
+            f.env.storage().instance().get_ttl(),
+            storage::PERSISTENT_BUMP_AMOUNT
+        );
+        assert_eq!(
+            f.env.storage().persistent().get_ttl(&DataKey::Circle(id)),
+            storage::PERSISTENT_BUMP_AMOUNT
+        );
+        for m in [&m0, &m1, &m2] {
+            assert_eq!(
+                f.env
+                    .storage()
+                    .persistent()
+                    .get_ttl(&DataKey::Member(id, m.clone())),
+                storage::PERSISTENT_BUMP_AMOUNT
+            );
+        }
+    });
+}
+
+#[test]
+fn extend_ttl_brings_open_circle_entries_back_to_ninety_day_target() {
+    let f = setup();
+    let creator = Address::generate(&f.env);
+    let stake: i128 = 20_000_000;
+
+    f.env.ledger().set_sequence_number(500);
+    let id = f
+        .client
+        .create_circle(&creator, &f.token_id, &3, &10_000_000, &stake, &86_400, &3_600);
+    let m0 = mint_member(&f, 50_000_000);
+    f.client.join(&id, &m0);
+
+    // Advance 50 days (leaves 40 days < 60-day threshold).
+    f.env
+        .ledger()
+        .set_sequence_number(500 + 50 * storage::DAY_IN_LEDGERS);
+
+    f.client.extend_ttl(&id);
+
+    f.env.as_contract(&f.contract_id, || {
+        assert_eq!(
+            f.env.storage().instance().get_ttl(),
+            90 * storage::DAY_IN_LEDGERS
+        );
+        assert_eq!(
+            f.env.storage().persistent().get_ttl(&DataKey::Circle(id)),
+            90 * storage::DAY_IN_LEDGERS
+        );
+        assert_eq!(
+            f.env
+                .storage()
+                .persistent()
+                .get_ttl(&DataKey::Member(id, m0.clone())),
+            90 * storage::DAY_IN_LEDGERS
         );
     });
 }

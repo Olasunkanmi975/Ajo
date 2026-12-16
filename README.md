@@ -42,6 +42,9 @@ Non-custodial rotating savings circles (ajo / esusu / susu) on Stellar Soroban, 
 - **Pull payments (`claim_payout`):** `settle_round` credits `MemberState.claimable` instead of pushing tokens directly. If a recipient's account cannot receive transfers (for example, a frozen or revoked Stellar trustline), settlement still advances for everyone else and only that recipient's claim is affected.
 - **Relative round windows:** Each round starts when the previous round settles (`round_start`), preventing rushed circles before `round_end` and preventing late settlements from auto-slashing subsequent rounds.
 - **Bounded size (`MAX_MEMBERS = 30`):** Keeps worst-case 100%-default settlement loops comfortably within Soroban CPU/memory limits (verified in unit tests).
+- **Covered defaults carry no extra penalty:** When a member misses a round, their stake covers exactly the contribution they would have paid — there is no additional fee or forfeiture beyond the missed payment.
+- **Someone must call `settle_round`:** Soroban contracts do not run cron jobs on their own; any member or third party can trigger settlement once eligible, and the UI surfaces the Settle button whenever `can_settle` is true.
+- **Open circles accept anyone:** Any funded wallet can join an open circle until it fills; invite lists / allowlists are future work.
 - **Testnet only:** Deployed and configured exclusively for Stellar Testnet with native Testnet XLM SAC. No real funds are handled.
 
 ## Deployed Testnet Contract

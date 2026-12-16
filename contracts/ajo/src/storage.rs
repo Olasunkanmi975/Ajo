@@ -5,13 +5,13 @@ use soroban_sdk::{Address, Env, IntoVal, Val};
 use crate::types::{AjoError, Circle, DataKey, MemberState, Status};
 
 /// Approximate number of Stellar ledgers per day (~5s per ledger).
-const DAY_IN_LEDGERS: u32 = 17_280;
+pub const DAY_IN_LEDGERS: u32 = 17_280;
 
-/// Target persistent and instance TTL (~30 days).
-pub const PERSISTENT_BUMP_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
+/// Target persistent and instance TTL (~90 days).
+pub const PERSISTENT_BUMP_AMOUNT: u32 = 90 * DAY_IN_LEDGERS;
 
-/// Extend TTL whenever remaining lifetime drops below ~29 days.
-pub const PERSISTENT_LIFETIME_THRESHOLD: u32 = PERSISTENT_BUMP_AMOUNT - DAY_IN_LEDGERS;
+/// Extend TTL whenever remaining lifetime drops below ~60 days.
+pub const PERSISTENT_LIFETIME_THRESHOLD: u32 = 60 * DAY_IN_LEDGERS;
 
 pub fn extend_instance(env: &Env) {
     env.storage()
