@@ -1,0 +1,30 @@
+# Rust / Cargo / Soroban
+/target/
+contracts/*/target/
+**/*.rs.bk
+*.wasm
+
+# Environment files & secrets
+.env
+.env.*
+!.env.example
+*.secret
+*.key
+.stellar/
+.soroban/
+
+# Node / Frontend
+node_modules/
+web/dist/
+web/.vite/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
