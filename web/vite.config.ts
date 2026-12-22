@@ -45,6 +45,14 @@ export default defineConfig(({ mode }) => {
             }
 
             if (
+              normalized.includes('/smart-account-kit/') ||
+              normalized.includes('/smart-account-kit-bindings/') ||
+              normalized.includes('/@simplewebauthn/')
+            ) {
+              return 'vendor-passkey';
+            }
+
+            if (
               normalized.includes('/@stellar/stellar-sdk/lib/esm/xdr/') ||
               normalized.includes('/@stellar/stellar-sdk/lib/esm/base/strkey.js') ||
               normalized.includes('/@stellar/stellar-sdk/lib/esm/base/util/base64.js') ||

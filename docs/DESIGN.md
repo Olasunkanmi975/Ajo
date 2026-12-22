@@ -35,3 +35,42 @@
 - **`soroban-sdk`**: `=30.0.0`
 - **`stellar-cli`**: `30.1.0`
 - **Target**: `wasm32v1-none`
+
+## Passkey spike result
+
+Time-boxed spike executed on branch `spike/passkey` against the live deployed Ajo Testnet contract (`CAABVOD7VLKKO6JQPUEZ5TFNU5W6V3WD2NF6WPFLBHUHY3LMDTFIEYBR`) with **zero contract changes**.
+
+### Packages and on-chain artifacts used
+
+- `smart-account-kit@0.11.1` (transitively `smart-account-kit-bindings@0.6.0`, `@simplewebauthn/browser@13.3.0`)
+- `@stellar/stellar-sdk@17.5.0` (single deduped version across frontend and serverless functions)
+- Canonical OpenZeppelin Stellar Smart Account v0.8.0 Testnet artifacts:
+  - Smart Account WASM hash: `c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1`
+  - WebAuthn (`secp256r1`) verifier contract: `CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F`
+- No hosted relayer API key required: fee sponsorship was implemented via two minimal Vercel Node.js serverless functions (`web/api/sponsor.js` and `web/api/deploy-account.js`) backed by a dedicated low-balance Testnet sponsor account (`GD3IPR2EDFQAA7V3TR7BWJEAIXC5U3HUCFHHT7HLRB3ICPSSYSBY4CUH`, funded with 25 XLM).
+
+### What worked
+
+1. **Zero-contract-change compatibility**: Ajo's existing `Address`-based `require_auth()` accepted `C...` smart account addresses and CAP-0071-02 `sorobanCredentialsAddressV2` WebAuthn authorization entries natively on Protocol 30 Testnet.
+2. **End-to-end live Testnet proof (`node scripts/test-passkey-spike.mjs`)**:
+   - Smart account `CDUGPQHTRKN5TR23JU5NY6AVL3L5MZFU6PEREPPAUNAIKOAJIDYBXSD2` deployed with **0 XLM** via `/api/deploy-account`: [`2b6b323f...`](https://stellar.expert/explorer/testnet/tx/2b6b323ff9785b5a805922169bf51e715080776db0dc3571a041a3181cd292c8)
+   - Created 2-member Circle #4 (`10 XLM` contribution, `10 XLM` stake) and joined Seat #1 with `demo-1`: [`283e705e...`](https://stellar.expert/explorer/testnet/tx/283e705ee15b2ba15508570f1281f3885f28da90560d1f76b5629d9ddb8161ff), [`1cb4415a...`](https://stellar.expert/explorer/testnet/tx/1cb4415af701a87df82f63f4f971823222beab8c28f2a726c2e4f1a6848fafdd)
+   - Transferred **exact `20 XLM`** (`10 XLM` stake + `10 XLM` Round 1 contribution, **0 stroops extra for fees**) from `demo-1` to the smart account's `C...` address via the native XLM SAC: [`9a21ad3e...`](https://stellar.expert/explorer/testnet/tx/9a21ad3ea9a924460fb47acf0b8851aab0026e74b7164498ecdbbed9eca94e24)
+   - Passkey-signed sponsored `join` (Seat #2, activating Round 1) via `/api/sponsor`: [`b45bbf8d...`](https://stellar.expert/explorer/testnet/tx/b45bbf8df87e7160aaccf078b4d9eae52a25c8ff3ac05dd4b27106bff7f7ffee)
+   - Passkey-signed sponsored `contribute` (Round 1) via `/api/sponsor`: [`a4841d33...`](https://stellar.expert/explorer/testnet/tx/a4841d334b1b4f43482bf5e851ec157f371d4396357c5e27402e109461ff278e)
+   - **Verified on-chain**: `has_paid(4, 0, smartAccount) === true`, smart account final XLM balance === **`0.0000000 XLM`** (proving 0 stroops paid for fees by the user), and the sponsor account paid **`0.4222742 XLM`** total across deploy + join + contribute.
+3. **Sponsor security controls**:
+   - `/api/sponsor` strictly decodes XDR and refuses every call except `join`, `contribute`, `claim_payout`, and `withdraw_stake` on `AJO_CONTRACT_ID` with `Address`/`AddressV2` credentials matching the `member` argument and a per-tx fee cap (`0.5 XLM`). Verified HTTP `403` rejections for `create_circle`, `settle_round`, non-Ajo contract (`XLM SAC transfer`), `SourceAccount` credentials, and `CreateContractV2`.
+   - Verified per-address sliding-window rate limit returning HTTP `429` with `Retry-After`.
+   - `/api/deploy-account` strictly restricts `CreateContractV2` to the pinned OpenZeppelin smart-account WASM hash and pinned WebAuthn verifier contract with per-IP rate limiting.
+4. **Minimal UI & bundle hygiene**: Added lazy-loaded `/spike/passkey` page (`web/src/pages/PasskeySpikePage.tsx`); `smart-account-kit` is isolated into `vendor-passkey` (`172.17 kB`, gzip `49.18 kB`) with zero impact on initial Home/Circle page load and zero build/lint warnings.
+
+### What didn't work / caveats discovered
+
+1. **CAP-0071-02 credential type (`sorobanCredentialsAddressV2`)**: Under Protocol 30, smart-account contract authorizations use `sorobanCredentialsAddressV2` rather than V1 `sorobanCredentialsAddress`. The sponsor validator had to be updated to accept both V1 and V2 while continuing to reject `sorobanCredentialsSourceAccount`.
+2. **Token funding gap**: Friendbot only funds classic `G...` accounts, not `C...` smart accounts. Even with gasless passkeys, a user still needs tokens transferred to their `C...` address to cover the circle's stake and contributions.
+3. **Unaudited SDK & production scaling limits**: `smart-account-kit@0.11.1` explicitly notes it is unaudited integration software. Additionally, a single sponsor keypair serializes transactions by sequence number (fine for a low-traffic demo, but concurrent users require a channel-account pool such as OpenZeppelin Relayer Channels), and the in-memory sliding-window rate limiter resets across cold serverless instances (production needs Redis/KV).
+
+### Recommendation
+
+**Integrate (as an opt-in Testnet sign-in mode alongside Freighter).** The full passkey smart-account + sponsored-fee flow works end-to-end on live Testnet with no contract changes and removes the Freighter extension barrier for new users. Before any Mainnet rollout, keep Freighter as the primary audited path and add: (1) audited smart-account SDK/contracts, (2) a channel-account relayer (OpenZeppelin Relayer Channels) to eliminate sequence contention, and (3) persistent rate limiting (Vercel KV / Upstash Redis).

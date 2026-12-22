@@ -18,6 +18,9 @@ const CircleDetailPage = lazy(() =>
 const MyCirclesPage = lazy(() =>
   import('./pages/MyCirclesPage').then((m) => ({ default: m.MyCirclesPage }))
 );
+const PasskeySpikePage = lazy(() =>
+  import('./pages/PasskeySpikePage').then((m) => ({ default: m.PasskeySpikePage }))
+);
 
 function PageFallback() {
   return (
@@ -50,6 +53,7 @@ export function App() {
                     <Route path="/create" element={<CreateCirclePage />} />
                     <Route path="/my-circles" element={<MyCirclesPage />} />
                     <Route path="/circles/:id" element={<CircleDetailPage />} />
+                    <Route path="/spike/passkey" element={<PasskeySpikePage />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </Suspense>
