@@ -1,10 +1,12 @@
 import {
+  Account,
   Address,
   BASE_FEE,
   Keypair,
   Operation,
   StrKey,
   TransactionBuilder,
+  nativeToScVal,
   rpc,
   scValToNative,
   xdr,
@@ -12,20 +14,37 @@ import {
 
 export const DEFAULT_RPC_URL = 'https://soroban-testnet.stellar.org';
 export const DEFAULT_NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
+export const DEFAULT_TOKEN_CONTRACT_ID =
+  'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
 export const DEFAULT_SMART_ACCOUNT_WASM_HASH =
   'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1';
 export const DEFAULT_WEBAUTHN_VERIFIER_ADDRESS =
   'CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F';
 
-export const ALLOWED_AJO_FUNCTIONS = new Set([
+export const MEMBER_AJO_FUNCTIONS = new Set([
   'join',
+  'leave',
   'contribute',
   'claim_payout',
   'withdraw_stake',
 ]);
 
+export const ALLOWED_AJO_FUNCTIONS = new Set([
+  ...MEMBER_AJO_FUNCTIONS,
+  'settle_round',
+  'create_circle',
+]);
+
 const DEFAULT_MAX_FEE_STROOPS = 5_000_000n; // 0.5 XLM safety cap per sponsored tx
+const DEFAULT_FUND_AMOUNT_XLM = 100;
+const STROOPS_PER_XLM = 10_000_000n;
+const MIN_SPONSOR_RESERVE_STROOPS = 10_000_000n; // 1 XLM minimum reserve buffer
 const SIMULATION_RETRIES = 4;
+
+const READ_SOURCE = new Account(
+  'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF',
+  '0'
+);
 
 /**
  * Simple in-memory sliding-window rate limiter.
@@ -54,7 +73,6 @@ export class SlidingWindowLimiter {
     recent.push(now);
     this.buckets.set(key, recent);
 
-    // Opportunistic cleanup so the map cannot grow unboundedly.
     if (this.buckets.size > 500) {
       for (const [k, list] of this.buckets.entries()) {
         const pruned = list.filter((ts) => ts > cutoff);
@@ -73,7 +91,13 @@ export class SlidingWindowLimiter {
 
 export function getServerConfig(env = process.env) {
   const sponsorSecret = (env.SPONSOR_SECRET_KEY || '').trim();
+  const faucetSecret = (env.FAUCET_SECRET_KEY || sponsorSecret).trim();
   const ajoContractId = (env.AJO_CONTRACT_ID || env.VITE_AJO_CONTRACT_ID || '').trim();
+  const tokenContractId = (
+    env.TOKEN_CONTRACT_ID ||
+    env.VITE_AJO_TOKEN_ID ||
+    DEFAULT_TOKEN_CONTRACT_ID
+  ).trim();
   const rpcUrl = (env.STELLAR_RPC_URL || env.VITE_STELLAR_RPC_URL || DEFAULT_RPC_URL).trim();
   const networkPassphrase = (
     env.STELLAR_NETWORK_PASSPHRASE ||
@@ -90,14 +114,25 @@ export function getServerConfig(env = process.env) {
   ).trim();
   const maxFeeStroops = BigInt(env.SPONSOR_MAX_FEE_STROOPS || DEFAULT_MAX_FEE_STROOPS);
 
+  const rawFundXlm = Number(env.FUND_AMOUNT_XLM || DEFAULT_FUND_AMOUNT_XLM);
+  const fundAmountXlm =
+    Number.isFinite(rawFundXlm) && rawFundXlm > 0 && rawFundXlm <= 1000
+      ? rawFundXlm
+      : DEFAULT_FUND_AMOUNT_XLM;
+  const fundAmountStroops = BigInt(Math.round(fundAmountXlm * Number(STROOPS_PER_XLM)));
+
   return {
     sponsorSecret,
+    faucetSecret,
     ajoContractId,
+    tokenContractId,
     rpcUrl,
     networkPassphrase,
     smartAccountWasmHash,
     webauthnVerifierAddress,
     maxFeeStroops,
+    fundAmountXlm,
+    fundAmountStroops,
   };
 }
 
@@ -134,11 +169,22 @@ export async function parseJsonBody(req, maxBytes = 64 * 1024) {
   return JSON.parse(raw);
 }
 
+function extractAddressCredentials(credentials) {
+  if (credentials.type === 'sorobanCredentialsAddress') {
+    return credentials.address;
+  }
+  if (credentials.type === 'sorobanCredentialsAddressV2') {
+    return credentials.addressV2;
+  }
+  return null;
+}
+
 /**
- * Strictly validates that `{ func, auth }` invokes ONLY one of the four allowed
- * Ajo contract functions (`join`, `contribute`, `claim_payout`, `withdraw_stake`)
- * on the configured Ajo contract ID, with Address-based auth belonging exclusively
- * to the invoking member (never SourceAccount auth).
+ * Strictly validates that `{ func, auth }` invokes ONLY one of the seven allowed
+ * Ajo contract functions (`join`, `leave`, `contribute`, `claim_payout`,
+ * `withdraw_stake`, `settle_round`, `create_circle`) on the configured Ajo
+ * contract ID, with Address/AddressV2 auth matching the acting user (or empty
+ * auth for permissionless `settle_round`), and NEVER SourceAccount credentials.
  */
 export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
   if (!allowedContractId || !StrKey.isValidContract(allowedContractId)) {
@@ -147,11 +193,11 @@ export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
   if (typeof func !== 'string' || !func.trim()) {
     return { ok: false, status: 400, error: 'Missing base64 HostFunction in "func"' };
   }
-  if (!Array.isArray(auth) || auth.length === 0 || auth.length > 2) {
+  if (!Array.isArray(auth)) {
     return {
       ok: false,
       status: 400,
-      error: 'Expected "auth" to be an array with 1-2 base64 SorobanAuthorizationEntry items',
+      error: 'Expected "auth" to be an array of base64 SorobanAuthorizationEntry items',
     };
   }
 
@@ -191,21 +237,76 @@ export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
     return {
       ok: false,
       status: 403,
-      error: `Refused function "${fnName}": sponsor only allows join, contribute, claim_payout, and withdraw_stake`,
+      error: `Refused function "${fnName}": sponsor only allows create_circle, join, leave, contribute, settle_round, claim_payout, and withdraw_stake`,
     };
   }
 
-  // All 4 allowed Ajo functions take `(circle_id: u64, member: Address)`.
   const args = invokeArgs.args || [];
-  if (args.length !== 2 || args[0].type !== 'scvU64' || args[1].type !== 'scvAddress') {
+  let actorAddress = null;
+
+  if (MEMBER_AJO_FUNCTIONS.has(fnName)) {
+    // `(circle_id: u64, member: Address)`
+    if (args.length !== 2 || args[0].type !== 'scvU64' || args[1].type !== 'scvAddress') {
+      return {
+        ok: false,
+        status: 400,
+        error: `Invalid arguments for "${fnName}": expected (circle_id: u64, member: Address)`,
+      };
+    }
+    actorAddress = Address.fromScVal(args[1]).toString();
+  } else if (fnName === 'create_circle') {
+    // `(creator: Address, token: Address, max_members: u32, contribution: i128, stake: i128, period_secs: u64, grace_secs: u64)`
+    if (
+      args.length !== 7 ||
+      args[0].type !== 'scvAddress' ||
+      args[1].type !== 'scvAddress' ||
+      args[2].type !== 'scvU32' ||
+      args[3].type !== 'scvI128' ||
+      args[4].type !== 'scvI128' ||
+      args[5].type !== 'scvU64' ||
+      args[6].type !== 'scvU64'
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error:
+          'Invalid arguments for "create_circle": expected (creator, token, max_members, contribution, stake, period_secs, grace_secs)',
+      };
+    }
+    actorAddress = Address.fromScVal(args[0]).toString();
+  } else if (fnName === 'settle_round') {
+    // `(circle_id: u64)` — permissionless, must carry zero auth entries
+    if (args.length !== 1 || args[0].type !== 'scvU64') {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Invalid arguments for "settle_round": expected (circle_id: u64)',
+      };
+    }
+    if (auth.length !== 0) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Refused auth entries on permissionless "settle_round"',
+      };
+    }
+    return {
+      ok: true,
+      hostFunc,
+      decodedAuth: [],
+      fnName,
+      memberAddress: null,
+    };
+  }
+
+  // Authenticated Ajo calls require 1-2 Address/AddressV2 auth entries belonging to actorAddress.
+  if (auth.length === 0 || auth.length > 2) {
     return {
       ok: false,
       status: 400,
-      error: `Invalid arguments for "${fnName}": expected (circle_id: u64, member: Address)`,
+      error: `Expected 1-2 auth entries for "${fnName}"`,
     };
   }
-
-  const memberAddress = Address.fromScVal(args[1]).toString();
 
   const decodedAuth = [];
   for (const entryB64 of auth) {
@@ -219,12 +320,8 @@ export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
       return { ok: false, status: 400, error: 'Invalid base64 SorobanAuthorizationEntry XDR' };
     }
 
-    let addressCreds;
-    if (entry.credentials.type === 'sorobanCredentialsAddress') {
-      addressCreds = entry.credentials.address;
-    } else if (entry.credentials.type === 'sorobanCredentialsAddressV2') {
-      addressCreds = entry.credentials.addressV2;
-    } else {
+    const addressCreds = extractAddressCredentials(entry.credentials);
+    if (!addressCreds) {
       return {
         ok: false,
         status: 403,
@@ -233,11 +330,11 @@ export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
     }
 
     const authAddr = Address.fromScAddress(addressCreds.address).toString();
-    if (authAddr !== memberAddress) {
+    if (authAddr !== actorAddress) {
       return {
         ok: false,
         status: 403,
-        error: `Auth entry signer ${authAddr} does not match member argument ${memberAddress}`,
+        error: `Auth entry signer ${authAddr} does not match acting address ${actorAddress}`,
       };
     }
 
@@ -268,7 +365,7 @@ export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
     hostFunc,
     decodedAuth,
     fnName,
-    memberAddress,
+    memberAddress: actorAddress,
   };
 }
 
@@ -320,7 +417,6 @@ export function validateSmartAccountDeployPayload(
     };
   }
 
-  // Verify constructor signers only reference the pinned WebAuthn verifier contract.
   const ctorArgs = createV2.constructorArgs || [];
   if (ctorArgs.length < 1) {
     return { ok: false, status: 400, error: 'Missing smart account constructor args' };
@@ -331,7 +427,11 @@ export function validateSmartAccountDeployPayload(
       return { ok: false, status: 403, error: 'Refused: unexpected initial signer count' };
     }
     for (const signer of signersNative) {
-      if (!Array.isArray(signer) || signer[0] !== 'External' || signer[1] !== allowedWebauthnVerifier) {
+      if (
+        !Array.isArray(signer) ||
+        signer[0] !== 'External' ||
+        signer[1] !== allowedWebauthnVerifier
+      ) {
         return {
           ok: false,
           status: 403,
@@ -350,10 +450,7 @@ export function validateSmartAccountDeployPayload(
     return { ok: false, status: 400, error: 'Invalid base64 SorobanAuthorizationEntry XDR' };
   }
 
-  if (
-    entry.credentials.type !== 'sorobanCredentialsAddress' &&
-    entry.credentials.type !== 'sorobanCredentialsAddressV2'
-  ) {
+  if (!extractAddressCredentials(entry.credentials)) {
     return {
       ok: false,
       status: 403,
@@ -370,7 +467,8 @@ export function validateSmartAccountDeployPayload(
     return {
       ok: false,
       status: 403,
-      error: 'Refused: deploy auth entry must authorize only the CreateContractV2 root with no sub-invocations',
+      error:
+        'Refused: deploy auth entry must authorize only the CreateContractV2 root with no sub-invocations',
     };
   }
 
@@ -391,6 +489,68 @@ export function validateSmartAccountDeployPayload(
   };
 }
 
+/**
+ * Queries on-chain contract instance data for `contractAddress` and verifies
+ * that it is a deployed WASM contract matching `allowedWasmHash`.
+ */
+export async function verifySmartAccountWasmHash({
+  contractAddress,
+  allowedWasmHash,
+  rpcUrl,
+  rpcServer,
+}) {
+  if (!contractAddress || typeof contractAddress !== 'string' || !StrKey.isValidContract(contractAddress)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Invalid smart account address: expected a Stellar contract (C...) address',
+    };
+  }
+
+  const server = rpcServer ?? new rpc.Server(rpcUrl);
+  let instanceData;
+  try {
+    instanceData = await server.getContractData(
+      contractAddress,
+      xdr.ScVal.scvLedgerKeyContractInstance()
+    );
+  } catch (err) {
+    const msg = String(err?.message || '').toLowerCase();
+    if (msg.includes('not found') || msg.includes('404') || err?.code === 404) {
+      return {
+        ok: false,
+        status: 404,
+        error: 'Smart account contract not found on Stellar Testnet.',
+      };
+    }
+    return {
+      ok: false,
+      status: 502,
+      error: 'Could not verify smart account on Stellar Testnet RPC. Try again shortly.',
+    };
+  }
+
+  const executable = instanceData?.val?.contractData?.val?.instance?.executable;
+  if (!executable || executable.type !== 'contractExecutableWasm') {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Refused: target contract is not a verified passkey smart account.',
+    };
+  }
+
+  const actualHash = xdr.encodeBytes(executable.wasmHash.toBytes(), 'hex').toLowerCase();
+  if (actualHash !== allowedWasmHash.toLowerCase()) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Refused: contract WASM hash (${actualHash.slice(0, 12)}…) does not match the pinned passkey smart account.`,
+    };
+  }
+
+  return { ok: true, wasmHash: actualHash };
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -406,44 +566,44 @@ function isTransientRpcError(message) {
   );
 }
 
-/**
- * Wraps validated `{ hostFunc, decodedAuth }` in a transaction sourced and paid by
- * the dedicated server-side sponsor keypair, simulates with retry, enforces a max
- * fee cap, signs with the sponsor keypair, submits to Soroban RPC, and polls until
- * finalized.
- */
-export async function submitSponsoredHostFunction({
-  hostFunc,
-  decodedAuth,
-  sponsorSecret,
-  rpcUrl,
-  networkPassphrase,
-  maxFeeStroops = DEFAULT_MAX_FEE_STROOPS,
-}) {
-  if (!sponsorSecret || !StrKey.isValidEd25519SecretSeed(sponsorSecret)) {
-    throw Object.assign(new Error('Server missing valid SPONSOR_SECRET_KEY configuration'), {
-      statusCode: 500,
-    });
-  }
+function isInsufficientBalanceError(message) {
+  const lower = String(message || '').toLowerCase();
+  return (
+    lower.includes('tx_insufficient_balance') ||
+    lower.includes('txinsufficientbalance') ||
+    lower.includes('insufficient balance') ||
+    lower.includes('balance is not sufficient')
+  );
+}
 
-  const sponsorKeypair = Keypair.fromSecret(sponsorSecret);
-  const server = new rpc.Server(rpcUrl);
-
-  const sourceAccount = await server.getAccount(sponsorKeypair.publicKey());
-
-  const tx = new TransactionBuilder(sourceAccount, {
+async function querySacBalanceStroops(server, tokenContractId, networkPassphrase, address) {
+  const tx = new TransactionBuilder(READ_SOURCE, {
     fee: BASE_FEE,
     networkPassphrase,
   })
     .addOperation(
       Operation.invokeHostFunction({
-        func: hostFunc,
-        auth: decodedAuth,
+        func: xdr.HostFunction.hostFunctionTypeInvokeContract(
+          new xdr.InvokeContractArgs({
+            contractAddress: Address.fromString(tokenContractId).toScAddress(),
+            functionName: 'balance',
+            args: [Address.fromString(address).toScVal()],
+          })
+        ),
+        auth: [],
       })
     )
-    .setTimeout(60)
+    .setTimeout(30)
     .build();
 
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
+    return null;
+  }
+  return BigInt(scValToNative(sim.result.retval));
+}
+
+async function simulateWithRetry(server, tx) {
   let simResponse;
   for (let attempt = 1; attempt <= SIMULATION_RETRIES; attempt += 1) {
     try {
@@ -458,7 +618,7 @@ export async function submitSponsoredHostFunction({
           errorCode: 'SIMULATION_FAILED',
         });
       }
-      break;
+      return simResponse;
     } catch (err) {
       if (err?.statusCode) throw err;
       if (isTransientRpcError(err?.message) && attempt < SIMULATION_RETRIES) {
@@ -471,7 +631,65 @@ export async function submitSponsoredHostFunction({
       });
     }
   }
+  return simResponse;
+}
 
+/**
+ * Wraps validated `{ hostFunc, decodedAuth }` in a transaction sourced and paid by
+ * the dedicated server-side sponsor keypair, simulates with retry, enforces a max
+ * fee cap, detects sponsor-out-of-funds cleanly, signs, submits, and polls until
+ * finalized.
+ */
+export async function submitSponsoredHostFunction({
+  hostFunc,
+  decodedAuth,
+  sponsorSecret,
+  rpcUrl,
+  networkPassphrase,
+  tokenContractId = DEFAULT_TOKEN_CONTRACT_ID,
+  maxFeeStroops = DEFAULT_MAX_FEE_STROOPS,
+}) {
+  if (!sponsorSecret || !StrKey.isValidEd25519SecretSeed(sponsorSecret)) {
+    throw Object.assign(new Error('Server missing valid SPONSOR_SECRET_KEY configuration'), {
+      statusCode: 500,
+      errorCode: 'SERVER_MISCONFIGURED',
+    });
+  }
+
+  const sponsorKeypair = Keypair.fromSecret(sponsorSecret);
+  const server = new rpc.Server(rpcUrl);
+
+  let sourceAccount;
+  try {
+    sourceAccount = await server.getAccount(sponsorKeypair.publicKey());
+  } catch (err) {
+    const msg = String(err?.message || '').toLowerCase();
+    if (msg.includes('not found') || msg.includes('404')) {
+      throw Object.assign(
+        new Error('The testnet fee sponsor account is not funded right now. Try again later or use Freighter.'),
+        { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+      );
+    }
+    throw Object.assign(
+      new Error('Could not reach Stellar Testnet RPC. Check your connection and try again.'),
+      { statusCode: 502, errorCode: 'NETWORK_ERROR' }
+    );
+  }
+
+  const tx = new TransactionBuilder(sourceAccount, {
+    fee: BASE_FEE,
+    networkPassphrase,
+  })
+    .addOperation(
+      Operation.invokeHostFunction({
+        func: hostFunc,
+        auth: decodedAuth,
+      })
+    )
+    .setTimeout(60)
+    .build();
+
+  const simResponse = await simulateWithRetry(server, tx);
   const assembled = rpc.assembleTransaction(tx, simResponse).build();
   const totalFee = BigInt(assembled.fee);
   if (totalFee > maxFeeStroops) {
@@ -481,15 +699,46 @@ export async function submitSponsoredHostFunction({
     );
   }
 
+  // Check whether sponsor has enough spendable XLM before submitting so out-of-funds is unambiguous.
+  const sponsorBalance = await querySacBalanceStroops(
+    server,
+    tokenContractId,
+    networkPassphrase,
+    sponsorKeypair.publicKey()
+  ).catch(() => null);
+  if (sponsorBalance !== null && sponsorBalance < totalFee + MIN_SPONSOR_RESERVE_STROOPS) {
+    throw Object.assign(
+      new Error(
+        'The testnet fee sponsor is temporarily out of XLM. Try again later or switch to Freighter.'
+      ),
+      { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+    );
+  }
+
   assembled.sign(sponsorKeypair);
 
   const sendResult = await server.sendTransaction(assembled);
   if (sendResult.status === 'ERROR') {
-    const xdrErr = sendResult.errorResult?.toXdr('base64');
-    throw Object.assign(
-      new Error(xdrErr ? `Transaction submission failed: ${xdrErr}` : 'Transaction submission failed'),
-      { statusCode: 400, errorCode: 'ONCHAIN_FAILED' }
-    );
+    let errorDetail = 'Transaction submission failed';
+    try {
+      const code = sendResult.errorResult?.result?.type;
+      if (code && isInsufficientBalanceError(code)) {
+        throw Object.assign(
+          new Error(
+            'The testnet fee sponsor is temporarily out of XLM. Try again later or switch to Freighter.'
+          ),
+          { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+        );
+      }
+      const xdrErr = sendResult.errorResult?.toXdr('base64');
+      if (xdrErr) errorDetail = `Transaction submission failed: ${xdrErr}`;
+    } catch (inner) {
+      if (inner?.statusCode) throw inner;
+    }
+    throw Object.assign(new Error(errorDetail), {
+      statusCode: 400,
+      errorCode: 'ONCHAIN_FAILED',
+    });
   }
 
   const txHash = sendResult.hash;
@@ -502,12 +751,140 @@ export async function submitSponsoredHostFunction({
     );
   }
 
+  const returnValueXdr = pollResult.returnValue
+    ? pollResult.returnValue.toXdr('base64')
+    : null;
+
   return {
     success: true,
     hash: txHash,
     status: pollResult.status,
     ledger: pollResult.ledger,
+    returnValueXdr,
     feeChargedStroops: totalFee.toString(),
     sponsorPublicKey: sponsorKeypair.publicKey(),
+  };
+}
+
+/**
+ * Transfers `amountStroops` of testnet XLM via the native XLM SAC from the
+ * server-side faucet/sponsor account to a verified passkey smart account `C...`.
+ */
+export async function fundSmartAccountWithXlm({
+  recipientContractId,
+  amountStroops,
+  faucetSecret,
+  tokenContractId = DEFAULT_TOKEN_CONTRACT_ID,
+  rpcUrl,
+  networkPassphrase,
+  maxFeeStroops = DEFAULT_MAX_FEE_STROOPS,
+}) {
+  if (!faucetSecret || !StrKey.isValidEd25519SecretSeed(faucetSecret)) {
+    throw Object.assign(
+      new Error('Server missing valid FAUCET_SECRET_KEY / SPONSOR_SECRET_KEY configuration'),
+      { statusCode: 500, errorCode: 'SERVER_MISCONFIGURED' }
+    );
+  }
+
+  const funderKeypair = Keypair.fromSecret(faucetSecret);
+  const server = new rpc.Server(rpcUrl);
+
+  let sourceAccount;
+  try {
+    sourceAccount = await server.getAccount(funderKeypair.publicKey());
+  } catch (err) {
+    const msg = String(err?.message || '').toLowerCase();
+    if (msg.includes('not found') || msg.includes('404')) {
+      throw Object.assign(
+        new Error('The testnet faucet account is not funded right now. Try again later.'),
+        { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+      );
+    }
+    throw Object.assign(
+      new Error('Could not reach Stellar Testnet RPC. Check your connection and try again.'),
+      { statusCode: 502, errorCode: 'NETWORK_ERROR' }
+    );
+  }
+
+  const funderBalance = await querySacBalanceStroops(
+    server,
+    tokenContractId,
+    networkPassphrase,
+    funderKeypair.publicKey()
+  ).catch(() => null);
+
+  if (
+    funderBalance !== null &&
+    funderBalance < amountStroops + maxFeeStroops + MIN_SPONSOR_RESERVE_STROOPS
+  ) {
+    throw Object.assign(
+      new Error('The testnet XLM faucet is temporarily out of funds. Try again later.'),
+      { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+    );
+  }
+
+  const transferFunc = xdr.HostFunction.hostFunctionTypeInvokeContract(
+    new xdr.InvokeContractArgs({
+      contractAddress: Address.fromString(tokenContractId).toScAddress(),
+      functionName: 'transfer',
+      args: [
+        Address.fromString(funderKeypair.publicKey()).toScVal(),
+        Address.fromString(recipientContractId).toScVal(),
+        nativeToScVal(amountStroops, { type: 'i128' }),
+      ],
+    })
+  );
+
+  const tx = new TransactionBuilder(sourceAccount, {
+    fee: BASE_FEE,
+    networkPassphrase,
+  })
+    .addOperation(
+      Operation.invokeHostFunction({
+        func: transferFunc,
+        auth: [],
+      })
+    )
+    .setTimeout(60)
+    .build();
+
+  let simResponse;
+  try {
+    simResponse = await simulateWithRetry(server, tx);
+  } catch (err) {
+    if (isInsufficientBalanceError(err?.message)) {
+      throw Object.assign(
+        new Error('The testnet XLM faucet is temporarily out of funds. Try again later.'),
+        { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+      );
+    }
+    throw err;
+  }
+
+  const assembled = rpc.assembleTransaction(tx, simResponse).build();
+  assembled.sign(funderKeypair);
+
+  const sendResult = await server.sendTransaction(assembled);
+  if (sendResult.status === 'ERROR') {
+    throw Object.assign(new Error('Testnet XLM faucet transfer failed to submit'), {
+      statusCode: 400,
+      errorCode: 'ONCHAIN_FAILED',
+    });
+  }
+
+  const txHash = sendResult.hash;
+  const pollResult = await server.pollTransaction(txHash, { attempts: 15 });
+  if (pollResult.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+    throw Object.assign(
+      new Error(`Testnet XLM faucet transfer did not succeed (status: ${pollResult.status})`),
+      { statusCode: 400, errorCode: 'ONCHAIN_FAILED', hash: txHash }
+    );
+  }
+
+  return {
+    success: true,
+    hash: txHash,
+    ledger: pollResult.ledger,
+    amountStroops: amountStroops.toString(),
   };
 }

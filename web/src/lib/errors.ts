@@ -1,5 +1,6 @@
 /**
- * Friendly plain-language descriptions for every AjoError variant (codes 1–20).
+ * Friendly plain-language descriptions for every AjoError variant (codes 1–20),
+ * plus clear failure messages for passkey, sponsor, rate-limit, balance, and network errors.
  */
 const AJO_ERROR_BY_CODE: Record<number, string> = {
   1: 'A circle needs at least 2 members.',
@@ -47,11 +48,30 @@ const AJO_ERROR_BY_NAME: Record<string, string> = {
   NothingToClaim: AJO_ERROR_BY_CODE[20],
 };
 
-export function mapContractErrorMessage(err: unknown): string {
+export function formatRetryWait(seconds: number): string {
+  const secs = Math.max(1, Math.ceil(seconds));
+  if (secs < 60) {
+    return `${secs} ${secs === 1 ? 'second' : 'seconds'}`;
+  }
+  const mins = Math.ceil(secs / 60);
+  if (mins < 60) {
+    return `${mins} ${mins === 1 ? 'minute' : 'minutes'}`;
+  }
+  const hours = Math.ceil(mins / 60);
+  return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+}
+
+export function mapContractErrorMessage(
+  err: unknown,
+  context?: { walletKind?: 'freighter' | 'passkey' | null }
+): string {
   if (!err) return 'Something went wrong. Please try again.';
+
+  const isPasskey = context?.walletKind === 'passkey';
 
   if (typeof err === 'object' && 'message' in err && typeof err.message === 'string') {
     const msg = err.message;
+    const errName = 'name' in err && typeof err.name === 'string' ? err.name : '';
 
     // Direct match on generated binding error name (e.g. { message: "RecipientDoesNotPay" }).
     if (AJO_ERROR_BY_NAME[msg]) {
@@ -59,7 +79,8 @@ export function mapContractErrorMessage(err: unknown): string {
     }
 
     // Match numeric contract error codes from RPC / HostError strings, e.g. "Error(Contract, #18)".
-    const codeMatch = msg.match(/Error\(Contract,\s*#(\d+)\)/i) || msg.match(/contract error #?(\d+)/i);
+    const codeMatch =
+      msg.match(/Error\(Contract,\s*#(\d+)\)/i) || msg.match(/contract error #?(\d+)/i);
     if (codeMatch) {
       const code = Number(codeMatch[1]);
       if (AJO_ERROR_BY_CODE[code]) {
@@ -74,18 +95,60 @@ export function mapContractErrorMessage(err: unknown): string {
       }
     }
 
-    // Common Freighter / RPC / balance messages.
+    // Passkey / WebAuthn cancellation.
+    if (
+      errName === 'NotAllowedError' ||
+      errName === 'AbortError' ||
+      /passkey prompt was cancelled|the operation either timed out or was not allowed|not allowed by the user agent/i.test(
+        msg
+      )
+    ) {
+      return "Passkey prompt was cancelled. Tap the button again when you're ready to continue.";
+    }
+
+    // Freighter cancellation.
     if (/user declined|rejected|cancel/i.test(msg)) {
-      return 'Transaction cancelled in Freighter.';
+      return isPasskey
+        ? "Passkey prompt was cancelled. Tap the button again when you're ready to continue."
+        : 'Transaction cancelled in Freighter.';
     }
-    if (/balance is not sufficient|underfunded|insufficient/i.test(msg)) {
-      return 'Your wallet does not have enough testnet XLM for this action. Fund it via Friendbot and try again.';
+
+    // Sponsor or faucet out of funds.
+    if (/SPONSOR_OUT_OF_FUNDS|temporarily out of xlm|out of funds/i.test(msg)) {
+      return msg;
     }
+
+    // Rate limiting with retry time preserved.
+    const retrySecMatch = msg.match(/try again in (\d+)\s*s/i);
+    if (retrySecMatch) {
+      const wait = formatRetryWait(Number(retrySecMatch[1]));
+      return msg.replace(/try again in \d+\s*s\.?/i, `Try again in ${wait}.`);
+    }
+
+    // Token balance insufficient (SAC transfer fails with "resulting balance is not within the allowed range" or "balance is not sufficient").
+    if (
+      /balance is not sufficient|underfunded|insufficient|not within the allowed range|resulting balance/i.test(
+        msg
+      )
+    ) {
+      return isPasskey
+        ? 'Your passkey account does not have enough test XLM for this action. Click "Get test XLM" (testnet only) to fund it, then try again.'
+        : 'Your wallet does not have enough testnet XLM for this action. Fund it via Friendbot and try again.';
+    }
+
+    // Network / connectivity errors.
+    if (/failed to fetch|networkerror|load failed|err_network|econnrefused|timeout|timed out/i.test(msg)) {
+      return 'Network error communicating with Stellar Testnet or the sponsor service. Check your connection and try again.';
+    }
+
     if (/preflight queue full|429|too many requests/i.test(msg)) {
       return 'Stellar Testnet RPC is busy right now. Wait a few seconds and try again.';
     }
+
     if (/account not found/i.test(msg)) {
-      return 'This testnet account is not funded yet. Fund it with Friendbot in Freighter first.';
+      return isPasskey
+        ? 'Your passkey smart account was not found on Stellar Testnet. Sign out and create a new passkey account.'
+        : 'This testnet account is not funded yet. Fund it with Friendbot in Freighter first.';
     }
 
     return msg;

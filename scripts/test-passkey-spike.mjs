@@ -335,35 +335,35 @@ async function main() {
       }),
     }).toXdr('base64');
 
-    // 1a. Refuses create_circle
-    const createCircleFunc = xdr.HostFunction.hostFunctionTypeInvokeContract(
+    // 1a. Refuses disallowed Ajo function extend_ttl
+    const extendTtlFunc = xdr.HostFunction.hostFunctionTypeInvokeContract(
       new xdr.InvokeContractArgs({
         contractAddress: Address.fromString(ajoContractId).toScAddress(),
-        functionName: 'create_circle',
-        args: [],
+        functionName: 'extend_ttl',
+        args: [nativeToScVal(1n, { type: 'u64' })],
       })
     ).toXdr('base64');
     const r1 = await postJson(`${baseUrl}/api/sponsor`, {
-      func: createCircleFunc,
-      auth: [dummyAuth],
+      func: extendTtlFunc,
+      auth: [],
     });
-    assert(r1.status === 403, `Expected 403 for create_circle, got ${r1.status}`);
-    console.log(`  PASS: create_circle refused (${r1.status}: ${r1.json.error})`);
+    assert(r1.status === 403, `Expected 403 for extend_ttl, got ${r1.status}`);
+    console.log(`  PASS: extend_ttl refused (${r1.status}: ${r1.json.error})`);
 
-    // 1b. Refuses settle_round
-    const settleFunc = xdr.HostFunction.hostFunctionTypeInvokeContract(
+    // 1b. Refuses disallowed Ajo function get_circle
+    const getCircleFunc = xdr.HostFunction.hostFunctionTypeInvokeContract(
       new xdr.InvokeContractArgs({
         contractAddress: Address.fromString(ajoContractId).toScAddress(),
-        functionName: 'settle_round',
+        functionName: 'get_circle',
         args: [nativeToScVal(1n, { type: 'u64' })],
       })
     ).toXdr('base64');
     const r2 = await postJson(`${baseUrl}/api/sponsor`, {
-      func: settleFunc,
-      auth: [dummyAuth],
+      func: getCircleFunc,
+      auth: [],
     });
-    assert(r2.status === 403, `Expected 403 for settle_round, got ${r2.status}`);
-    console.log(`  PASS: settle_round refused (${r2.status}: ${r2.json.error})`);
+    assert(r2.status === 403, `Expected 403 for get_circle, got ${r2.status}`);
+    console.log(`  PASS: get_circle refused (${r2.status}: ${r2.json.error})`);
 
     // 1c. Refuses arbitrary contract (native XLM SAC transfer)
     const sacTransferFunc = xdr.HostFunction.hostFunctionTypeInvokeContract(

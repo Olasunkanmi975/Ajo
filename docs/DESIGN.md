@@ -74,3 +74,22 @@ Time-boxed spike executed on branch `spike/passkey` against the live deployed Aj
 ### Recommendation
 
 **Integrate (as an opt-in Testnet sign-in mode alongside Freighter).** The full passkey smart-account + sponsored-fee flow works end-to-end on live Testnet with no contract changes and removes the Freighter extension barrier for new users. Before any Mainnet rollout, keep Freighter as the primary audited path and add: (1) audited smart-account SDK/contracts, (2) a channel-account relayer (OpenZeppelin Relayer Channels) to eliminate sequence contention, and (3) persistent rate limiting (Vercel KV / Upstash Redis).
+
+## Passkey sign-in & fee sponsorship design (final, branch `spike/passkey`)
+
+1. **Unified wallet abstraction (`web/src/lib/wallet.ts`, `web/src/lib/passkey.ts`, `web/src/context/WalletContext.tsx`)**:
+   - Freighter (`G...`) and Passkey smart accounts (`C...`) share a single `WalletAdapter` interface (`kind`, `address`, `submitInvocation<T>`) consumed by all 7 write functions in `web/src/lib/stellar.ts` (`create_circle`, `join`, `leave`, `contribute`, `settle_round`, `claim_payout`, `withdraw_stake`).
+   - `smart-account-kit@0.11.1` is dynamically imported only when a user signs in with a passkey or restores a saved passkey session, isolating the SDK in the lazy `vendor-passkey` bundle chunk.
+   - Passkey sessions persist across reloads via `IndexedDBStorage` + a `localStorage` mode marker (`ajo_wallet_mode`), with explicit **Sign out** support and WebAuthn feature detection.
+2. **Strict server-side sponsor allowlist (`web/api/_lib/sponsor-core.js`, `web/api/sponsor.js`, `web/api/deploy-account.js`)**:
+   - All signing keys (`SPONSOR_SECRET_KEY`, optional `FAUCET_SECRET_KEY`) live strictly in server-side Vercel environment variables and never in browser code or `VITE_*` variables.
+   - `/api/sponsor` decodes every submitted XDR payload and allows **only** `create_circle`, `join`, `leave`, `contribute`, `settle_round`, `claim_payout`, and `withdraw_stake` targeting `AJO_CONTRACT_ID`. Every other contract, function, `CreateContractV2`, or `sorobanCredentialsSourceAccount` payload is rejected with HTTP `403`.
+   - Authenticated calls must carry `Address` or `AddressV2` credentials matching the acting member/creator and matching the root invocation. Permissionless `settle_round` requires an empty `auth` array.
+   - Rate limits: standard per-address and per-IP sliding windows, plus a stricter `create_circle` cap of **3 circles per address per hour** (HTTP `429` with `Retry-After` and `retryAfterSec`), plus a `0.5 XLM` max fee cap and explicit HTTP `503` (`SPONSOR_OUT_OF_FUNDS`) detection.
+   - `/api/deploy-account` restricts `CreateContractV2` strictly to the pinned OpenZeppelin v0.8.0 smart-account WASM hash and pinned WebAuthn verifier contract, with per-IP hourly rate limiting.
+3. **Testnet smart-account faucet (`web/api/fund-account.js`)**:
+   - Transfers configurable testnet XLM (default `100 XLM`) via the native XLM SAC to a `C...` smart account so passkey users have tokens for stakes and contributions.
+   - Before funding, queries on-chain contract instance metadata via Soroban RPC and verifies the contract's WASM hash matches the pinned OpenZeppelin smart-account WASM hash (`403` otherwise).
+   - Enforces **once per address** and a **per-IP daily cap** (default `5/day`).
+   - The UI displays the passkey account's live token balance (via read-only SAC `balance` simulation), a **Get test XLM** (`Testnet only`) button, and inline insufficient-balance guidance pointing to the button whenever `join` or `contribute` requires more XLM.
+4. **Verification**: Automated Node test runner suite (`web/tests/sponsor-api.test.js`) covers all 7 allowed calls, every refused payload class, WASM hash verification, once-per-address and daily IP faucet caps, per-address and `create_circle` rate limits, and sponsor-out-of-funds handling.

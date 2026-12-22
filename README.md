@@ -73,6 +73,17 @@ Ajo removes the trust requirement by moving the rules, escrow, and collateral in
 - **Open circles accept anyone:** Any funded wallet can join an open circle until its seats fill; invite lists are planned future work.
 - **Testnet only:** Deployed and configured exclusively for Stellar Testnet with the native Testnet XLM SAC. No real funds are handled.
 
+## Passkey sign-in (testnet)
+
+Ajo supports an opt-in **"Continue with passkey (testnet)"** sign-in mode alongside Freighter (powered by `smart-account-kit@0.11.1` and OpenZeppelin Stellar Smart Account v0.8.0 contracts). No browser extension is required — works on desktop and mobile browsers with Face ID, Touch ID, Windows Hello, or Android biometrics.
+
+Important facts and honest limitations:
+- **Transaction fees are sponsored:** Every Ajo action (`create_circle`, `join`, `leave`, `contribute`, `settle_round`, `claim_payout`, `withdraw_stake`) and smart-account deployment has its Stellar network fee paid by a server-side sponsor endpoint (`/api/sponsor`, `/api/deploy-account`) with strict contract/function allowlists and rate limits.
+- **You still need a token balance for stakes and contributions:** Free fees only cover Stellar gas. Joining a circle still locks a refundable stake and each round requires a contribution. Passkey users can tap **Get test XLM** (*Testnet only*) to receive test XLM once per smart account (verified against the pinned smart-account WASM hash and capped per IP per day).
+- **Testnet only:** Passkey smart accounts created here exist exclusively on Stellar Testnet and hold no real money.
+- **Unaudited SDK:** `smart-account-kit` is currently **unaudited** integration software. Do not use it to secure mainnet funds until a formal audit is complete.
+- **Domain-bound credentials:** WebAuthn passkeys are cryptographically bound to the site's domain (Relying Party ID). A passkey created on one preview or production hostname cannot be used on a different hostname.
+
 ## Roadmap
 
 - Partial collateral with a reputation score so trusted repeat savers lock less upfront capital
@@ -80,7 +91,7 @@ Ajo removes the trust requirement by moving the rules, escrow, and collateral in
 - Invite-only circles with creator-managed allowlists
 - Automated keeper service that calls `settle_round` and `extend_ttl`
 - Optional verifiable random payout order
-- Passkey login with sponsored fees *(to be updated after the time-boxed spike)*
+- Passkey login with sponsored fees on Mainnet (Testnet passkey sign-in + sponsored fees are built on branch `spike/passkey`; Mainnet requires audited smart-account contracts, channel-account relayers, and persistent rate limiting)
 
 ## Deployed Testnet Contract
 

@@ -31,6 +31,7 @@ export function createDeployAccountHandler(options = {}) {
   const ipLimit =
     options.ipLimiter ??
     new SlidingWindowLimiter(DEPLOY_RATE_LIMIT_MAX, DEPLOY_RATE_LIMIT_WINDOW_MS);
+  const submitFn = options.submitSponsoredHostFunction ?? submitSponsoredHostFunction;
 
   return async function deployAccountHandler(req, res) {
     if (req.method === 'OPTIONS') {
@@ -43,20 +44,6 @@ export function createDeployAccountHandler(options = {}) {
     }
 
     const cfg = getServerConfig(options.env ?? process.env);
-
-    const ipCheck = ipLimit.check(getClientIp(req));
-    if (!ipCheck.allowed) {
-      return sendJson(
-        res,
-        429,
-        {
-          success: false,
-          error: `Smart account deploy rate limit exceeded. Try again in ${ipCheck.retryAfterSec}s.`,
-          errorCode: 'RATE_LIMITED',
-        },
-        { 'Retry-After': String(ipCheck.retryAfterSec) }
-      );
-    }
 
     let body;
     try {
@@ -82,13 +69,29 @@ export function createDeployAccountHandler(options = {}) {
       });
     }
 
+    const ipCheck = ipLimit.check(getClientIp(req));
+    if (!ipCheck.allowed) {
+      return sendJson(
+        res,
+        429,
+        {
+          success: false,
+          error: `Smart account creation rate limit exceeded. Try again in ${ipCheck.retryAfterSec}s.`,
+          errorCode: 'RATE_LIMITED',
+          retryAfterSec: ipCheck.retryAfterSec,
+        },
+        { 'Retry-After': String(ipCheck.retryAfterSec) }
+      );
+    }
+
     try {
-      const result = await submitSponsoredHostFunction({
+      const result = await submitFn({
         hostFunc: validation.hostFunc,
         decodedAuth: validation.decodedAuth,
         sponsorSecret: cfg.sponsorSecret,
         rpcUrl: cfg.rpcUrl,
         networkPassphrase: cfg.networkPassphrase,
+        tokenContractId: cfg.tokenContractId,
         maxFeeStroops: cfg.maxFeeStroops,
       });
 

@@ -1,6 +1,13 @@
-import { scValToNative, xdr } from '@stellar/stellar-sdk';
+import {
+  Account,
+  Address,
+  BASE_FEE,
+  Operation,
+  TransactionBuilder,
+  scValToNative,
+  xdr,
+} from '@stellar/stellar-sdk';
 import { Server } from '@stellar/stellar-sdk/rpc';
-import type { AssembledTransaction, Result } from '@stellar/stellar-sdk/contract';
 import {
   Client as AjoClient,
   Status,
@@ -10,9 +17,9 @@ import {
 } from '../contract/src/index';
 import { config } from './config';
 import { mapContractErrorMessage } from './errors';
-import { signWithFreighter } from './wallet';
+import { signWithFreighter, type WalletAdapter, type WriteTxResult } from './wallet';
 
-export { Status, type Circle, type MemberState, type RoundInfo };
+export { Status, type Circle, type MemberState, type RoundInfo, type WriteTxResult };
 
 export interface CircleSummary {
   id: bigint;
@@ -42,10 +49,10 @@ export interface ActivityEvent {
   txHash?: string;
 }
 
-export interface WriteTxResult<T> {
-  hash: string;
-  value: T;
-}
+const READ_SOURCE = new Account(
+  'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF',
+  '0'
+);
 
 let cachedRpcServer: Server | null = null;
 
@@ -64,54 +71,59 @@ function createReadClient(): AjoClient {
   });
 }
 
-function createWriteClient(publicKey: string): AjoClient {
+function createClientForWallet(wallet: WalletAdapter): AjoClient {
+  // Passkey smart accounts simulate with the null read-only source so Soroban
+  // emits AddressV2 auth entries for the C... account; `/api/sponsor` supplies
+  // the real fee-paying source account.
+  if (wallet.kind === 'passkey') {
+    return createReadClient();
+  }
+
   return new AjoClient({
     contractId: config.contractId,
     networkPassphrase: config.networkPassphrase,
     rpcUrl: config.rpcUrl,
-    publicKey,
+    publicKey: wallet.address,
     signTransaction: (xdrStr, opts) =>
       signWithFreighter(xdrStr, {
         networkPassphrase: opts?.networkPassphrase ?? config.networkPassphrase,
-        address: opts?.address ?? publicKey,
+        address: opts?.address ?? wallet.address,
       }),
   });
 }
 
-async function executeWrite<T>(
-  assembledPromise: Promise<AssembledTransaction<Result<T>>>
-): Promise<WriteTxResult<T>> {
-  let assembled: AssembledTransaction<Result<T>>;
-  try {
-    assembled = await assembledPromise;
-  } catch (err) {
-    throw new Error(mapContractErrorMessage(err));
+/**
+ * Read the native XLM SAC token balance for any Stellar address (`G...` or `C...`)
+ * via read-only Soroban simulation.
+ */
+export async function fetchTokenBalance(address: string): Promise<bigint> {
+  const server = getRpcServer();
+  const tx = new TransactionBuilder(READ_SOURCE, {
+    fee: BASE_FEE,
+    networkPassphrase: config.networkPassphrase,
+  })
+    .addOperation(
+      Operation.invokeHostFunction({
+        func: xdr.HostFunction.hostFunctionTypeInvokeContract(
+          new xdr.InvokeContractArgs({
+            contractAddress: Address.fromString(config.tokenId).toScAddress(),
+            functionName: 'balance',
+            args: [Address.fromString(address).toScVal()],
+          })
+        ),
+        auth: [],
+      })
+    )
+    .setTimeout(30)
+    .build();
+
+  const sim = await server.simulateTransaction(tx);
+  if ('error' in sim && sim.error) {
+    throw new Error(sim.error);
   }
-
-  if (assembled.result.isErr()) {
-    throw new Error(mapContractErrorMessage(assembled.result.unwrapErr()));
-  }
-
-  try {
-    const sent = await assembled.signAndSend();
-    const txHash =
-      sent.sendTransactionResponse?.hash ||
-      (sent.getTransactionResponse && 'txHash' in sent.getTransactionResponse
-        ? sent.getTransactionResponse.txHash
-        : '') ||
-      '';
-
-    if (sent.result.isErr()) {
-      throw new Error(mapContractErrorMessage(sent.result.unwrapErr()));
-    }
-
-    return {
-      hash: txHash,
-      value: sent.result.unwrap(),
-    };
-  } catch (err) {
-    throw new Error(mapContractErrorMessage(err));
-  }
+  const retval = 'result' in sim ? sim.result?.retval : undefined;
+  if (!retval) return 0n;
+  return BigInt(scValToNative(retval));
 }
 
 export async function fetchCircleCount(): Promise<bigint> {
@@ -320,7 +332,7 @@ export async function fetchRecentCircleEvents(circleId: bigint): Promise<Activit
 }
 
 export async function createCircleTx(
-  publicKey: string,
+  wallet: WalletAdapter,
   params: {
     maxMembers: number;
     contributionStroops: bigint;
@@ -329,11 +341,11 @@ export async function createCircleTx(
     graceSecs: bigint;
   }
 ): Promise<WriteTxResult<bigint>> {
-  const client = createWriteClient(publicKey);
-  return executeWrite(
+  const client = createClientForWallet(wallet);
+  return wallet.submitInvocation(
     client.create_circle(
       {
-        creator: publicKey,
+        creator: wallet.address,
         token: config.tokenId,
         max_members: params.maxMembers,
         contribution: params.contributionStroops,
@@ -347,59 +359,61 @@ export async function createCircleTx(
 }
 
 export async function joinCircleTx(
-  publicKey: string,
+  wallet: WalletAdapter,
   circleId: bigint
 ): Promise<WriteTxResult<void>> {
-  const client = createWriteClient(publicKey);
-  return executeWrite(
-    client.join({ circle_id: circleId, member: publicKey }, { timeoutInSeconds: 60 })
+  const client = createClientForWallet(wallet);
+  return wallet.submitInvocation(
+    client.join({ circle_id: circleId, member: wallet.address }, { timeoutInSeconds: 60 })
   );
 }
 
 export async function leaveCircleTx(
-  publicKey: string,
+  wallet: WalletAdapter,
   circleId: bigint
 ): Promise<WriteTxResult<void>> {
-  const client = createWriteClient(publicKey);
-  return executeWrite(
-    client.leave({ circle_id: circleId, member: publicKey }, { timeoutInSeconds: 60 })
+  const client = createClientForWallet(wallet);
+  return wallet.submitInvocation(
+    client.leave({ circle_id: circleId, member: wallet.address }, { timeoutInSeconds: 60 })
   );
 }
 
 export async function contributeTx(
-  publicKey: string,
+  wallet: WalletAdapter,
   circleId: bigint
 ): Promise<WriteTxResult<void>> {
-  const client = createWriteClient(publicKey);
-  return executeWrite(
-    client.contribute({ circle_id: circleId, member: publicKey }, { timeoutInSeconds: 60 })
+  const client = createClientForWallet(wallet);
+  return wallet.submitInvocation(
+    client.contribute({ circle_id: circleId, member: wallet.address }, { timeoutInSeconds: 60 })
   );
 }
 
 export async function settleRoundTx(
-  publicKey: string,
+  wallet: WalletAdapter,
   circleId: bigint
 ): Promise<WriteTxResult<void>> {
-  const client = createWriteClient(publicKey);
-  return executeWrite(client.settle_round({ circle_id: circleId }, { timeoutInSeconds: 60 }));
+  const client = createClientForWallet(wallet);
+  return wallet.submitInvocation(
+    client.settle_round({ circle_id: circleId }, { timeoutInSeconds: 60 })
+  );
 }
 
 export async function claimPayoutTx(
-  publicKey: string,
+  wallet: WalletAdapter,
   circleId: bigint
 ): Promise<WriteTxResult<bigint>> {
-  const client = createWriteClient(publicKey);
-  return executeWrite(
-    client.claim_payout({ circle_id: circleId, member: publicKey }, { timeoutInSeconds: 60 })
+  const client = createClientForWallet(wallet);
+  return wallet.submitInvocation(
+    client.claim_payout({ circle_id: circleId, member: wallet.address }, { timeoutInSeconds: 60 })
   );
 }
 
 export async function withdrawStakeTx(
-  publicKey: string,
+  wallet: WalletAdapter,
   circleId: bigint
 ): Promise<WriteTxResult<bigint>> {
-  const client = createWriteClient(publicKey);
-  return executeWrite(
-    client.withdraw_stake({ circle_id: circleId, member: publicKey }, { timeoutInSeconds: 60 })
+  const client = createClientForWallet(wallet);
+  return wallet.submitInvocation(
+    client.withdraw_stake({ circle_id: circleId, member: wallet.address }, { timeoutInSeconds: 60 })
   );
 }

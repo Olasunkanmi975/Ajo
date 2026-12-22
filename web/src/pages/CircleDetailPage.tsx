@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { InviteCard } from '../components/InviteCard';
 import { StatusBadge } from '../components/StatusBadge';
+import { WalletConnectButtons } from '../components/WalletConnectButtons';
 import { useToast } from '../context/ToastContext';
 import { useWallet } from '../context/WalletContext';
 import { txExplorerUrl } from '../lib/config';
@@ -25,7 +26,7 @@ type ActionKind = 'join' | 'leave' | 'contribute' | 'settle' | 'claim' | 'withdr
 
 export function CircleDetailPage() {
   const { id: rawId } = useParams<{ id: string }>();
-  const { wallet, connect } = useWallet();
+  const { wallet, adapter, funding, getTestXlm, refreshBalance } = useWallet();
   const { showSuccess, showError } = useToast();
 
   const circleId = useMemo(() => {
@@ -107,48 +108,71 @@ export function CircleDetailPage() {
     return () => window.clearInterval(tick);
   }, []);
 
-  const runAction = async (kind: ActionKind) => {
-    if (!data || circleId === null) return;
-
-    if (!wallet.connected || !wallet.address) {
-      await connect();
-      return;
+  const handleFaucet = async () => {
+    try {
+      const res = await getTestXlm();
+      showSuccess(`Added ${res.amountXlm} test XLM to your passkey account.`, res.hash);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Could not request test XLM right now.');
     }
+  };
+
+  const runAction = async (kind: ActionKind) => {
+    if (!data || circleId === null || !adapter) return;
+
     if (wallet.wrongNetwork) {
       showError('Switch Freighter to Stellar Testnet before signing transactions.');
       return;
     }
 
+    // Friendly pre-check for passkey users who lack token balance for stake or contribution.
+    if (wallet.kind === 'passkey' && wallet.balanceStroops !== null) {
+      if (kind === 'join' && wallet.balanceStroops < data.circle.stake) {
+        showError(
+          `You need at least ${formatXlm(data.circle.stake)} to join this circle. Click "Get test XLM" (testnet only) to fund your passkey account.`
+        );
+        return;
+      }
+      if (kind === 'contribute' && wallet.balanceStroops < data.circle.contribution) {
+        showError(
+          `You need at least ${formatXlm(data.circle.contribution)} to contribute this round. Click "Get test XLM" (testnet only) to fund your passkey account.`
+        );
+        return;
+      }
+    }
+
     setBusyAction(kind);
     try {
-      const addr = wallet.address;
       if (kind === 'join') {
-        const res = await joinCircleTx(addr, circleId);
+        const res = await joinCircleTx(adapter, circleId);
         setJustJoined(true);
         showSuccess(`Joined circle #${circleId.toString()}.`, res.hash);
       } else if (kind === 'leave') {
-        const res = await leaveCircleTx(addr, circleId);
+        const res = await leaveCircleTx(adapter, circleId);
         setJustJoined(false);
-        showSuccess(`Left circle #${circleId.toString()} and received your stake refund.`, res.hash);
+        showSuccess(
+          `Left circle #${circleId.toString()} and received your stake refund.`,
+          res.hash
+        );
       } else if (kind === 'contribute') {
-        const res = await contributeTx(addr, circleId);
+        const res = await contributeTx(adapter, circleId);
         showSuccess(
           `Paid ${formatXlm(data.circle.contribution)} for Round ${data.circle.current_round + 1}.`,
           res.hash
         );
       } else if (kind === 'settle') {
-        const res = await settleRoundTx(addr, circleId);
+        const res = await settleRoundTx(adapter, circleId);
         showSuccess(`Settled Round ${data.circle.current_round + 1}.`, res.hash);
       } else if (kind === 'claim') {
-        const res = await claimPayoutTx(addr, circleId);
+        const res = await claimPayoutTx(adapter, circleId);
         showSuccess(`Claimed ${formatXlm(res.value)} payout!`, res.hash);
       } else if (kind === 'withdraw') {
-        const res = await withdrawStakeTx(addr, circleId);
+        const res = await withdrawStakeTx(adapter, circleId);
         showSuccess(`Withdrew ${formatXlm(res.value)} remaining stake.`, res.hash);
       }
-      await load(true);
+      await Promise.all([load(true), refreshBalance()]);
     } catch (err) {
-      showError(mapContractErrorMessage(err));
+      showError(mapContractErrorMessage(err, { walletKind: wallet.kind }));
     } finally {
       setBusyAction(null);
     }
@@ -169,7 +193,11 @@ export function CircleDetailPage() {
         <div className="state-box state-error" role="alert">
           <p>{error}</p>
           <div className="hero-actions">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load(false)}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void load(false)}
+            >
               Retry
             </button>
             <Link to="/" className="btn btn-ghost btn-sm">
@@ -202,7 +230,6 @@ export function CircleDetailPage() {
     Boolean(wallet.address) &&
     roundInfo?.recipient === wallet.address;
 
-  // Derived live settleability combines on-chain `can_settle` with live clock crossing thresholds.
   const canSettleNow =
     circle.status === Status.Active &&
     roundInfo !== null &&
@@ -210,7 +237,6 @@ export function CircleDetailPage() {
       (paidCount >= requiredPayers && nowUnix >= Number(roundEnd)) ||
       nowUnix >= Number(graceEnd));
 
-  // Action eligibility rules (each button shown ONLY when currently allowed).
   const canJoin =
     circle.status === Status.Open &&
     circle.members.length < circle.max_members &&
@@ -233,6 +259,20 @@ export function CircleDetailPage() {
     canJoin || canLeave || canContribute || canSettleNow || canClaim || canWithdraw;
 
   const emptySeats = Math.max(0, circle.max_members - members.length);
+
+  const isPasskey = wallet.kind === 'passkey';
+  const confirmCopy = isPasskey ? 'Confirm with passkey…' : 'Confirm in Freighter…';
+  const settleCopy = isPasskey ? 'Settling round…' : 'Confirm in Freighter…';
+
+  // Detect low balance for passkey users before they even click Join or Contribute.
+  let lowBalanceMessage: string | null = null;
+  if (isPasskey && wallet.balanceStroops !== null) {
+    if (canJoin && wallet.balanceStroops < circle.stake) {
+      lowBalanceMessage = `Your passkey account balance is ${formatXlm(wallet.balanceStroops)}, but joining locks ${formatXlm(circle.stake)}. Transaction fees are free, so you just need test XLM for the stake.`;
+    } else if (canContribute && wallet.balanceStroops < circle.contribution) {
+      lowBalanceMessage = `Your passkey account balance is ${formatXlm(wallet.balanceStroops)}, but this round's contribution is ${formatXlm(circle.contribution)}. Get test XLM below to pay this round.`;
+    }
+  }
 
   return (
     <div className="page-stack">
@@ -362,9 +402,9 @@ export function CircleDetailPage() {
       {circle.status === Status.Open && !wallet.connected && (
         <section className="panel invite-visitor-banner" role="status">
           <p>
-            You&apos;ve been invited to this savings circle. Connect Freighter to join. Joining
-            locks <strong>{formatXlm(circle.stake)}</strong>, which you get back at the end minus
-            any missed payments.
+            You&apos;ve been invited to this savings circle. Continue with a passkey or connect
+            Freighter to join. Joining locks <strong>{formatXlm(circle.stake)}</strong>, which you
+            get back at the end minus any missed payments.
           </p>
         </section>
       )}
@@ -425,64 +465,12 @@ export function CircleDetailPage() {
           <div className="action-disconnected">
             <p className="action-note">
               {circle.status === Status.Open
-                ? `This circle has ${emptySeats} open ${emptySeats === 1 ? 'seat' : 'seats'}. Connect your wallet to join or manage your seat.`
+                ? `This circle has ${emptySeats} open ${emptySeats === 1 ? 'seat' : 'seats'}. Sign in with a passkey or connect Freighter to join.`
                 : circle.status === Status.Active
-                  ? 'Viewing live on-chain circle state in read-only mode. Connect your wallet to contribute, settle, or claim.'
-                  : 'This circle is completed. Connect your wallet to claim any payout or withdraw remaining stake.'}
+                  ? 'Viewing live on-chain circle state in read-only mode. Sign in to contribute, settle, or claim.'
+                  : 'This circle is completed. Sign in to claim any payout or withdraw remaining stake.'}
             </p>
-            <div className="action-buttons">
-              {circle.status === Status.Open && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void connect()}
-                  disabled={!wallet.checking && !wallet.installed}
-                >
-                  Connect wallet to continue
-                </button>
-              )}
-              {circle.status === Status.Active && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void connect()}
-                    disabled={!wallet.checking && !wallet.installed}
-                  >
-                    Connect wallet to continue
-                  </button>
-                  {canSettleNow && (
-                    <button
-                      type="button"
-                      className="btn btn-accent"
-                      onClick={() => void connect()}
-                      disabled={!wallet.checking && !wallet.installed}
-                    >
-                      Settle round {(roundInfo?.round ?? 0) + 1} · Connect wallet
-                    </button>
-                  )}
-                </>
-              )}
-              {circle.status === Status.Completed && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => void connect()}
-                  disabled={!wallet.checking && !wallet.installed}
-                >
-                  Connect wallet to continue
-                </button>
-              )}
-            </div>
-            {!wallet.checking && !wallet.installed && (
-              <div className="inline-notice" role="status">
-                Viewing in read-only mode.{' '}
-                <a href="https://www.freighter.app/" target="_blank" rel="noreferrer">
-                  Install the Freighter extension
-                </a>{' '}
-                on Testnet to take actions on this circle.
-              </div>
-            )}
+            <WalletConnectButtons />
           </div>
         ) : wallet.wrongNetwork ? (
           <p className="action-note">Switch Freighter to Stellar Testnet to take actions.</p>
@@ -494,87 +482,106 @@ export function CircleDetailPage() {
                 ? 'You have already paid for this round. Waiting for round settlement.'
                 : circle.status === Status.Completed && isMember && myMember.state.stake_withdrawn
                   ? 'You have claimed your payout and withdrawn your stake. All done!'
-                  : 'No actions are available for your wallet right now.'}
+                  : 'No actions are available for your account right now.'}
           </p>
         ) : (
-          <div className="action-buttons">
-            {canJoin && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void runAction('join')}
-                disabled={busyAction !== null}
-              >
-                {busyAction === 'join'
-                  ? 'Confirm in Freighter…'
-                  : `Join circle (lock ${formatXlm(circle.stake)})`}
-              </button>
+          <div className="action-stack">
+            {lowBalanceMessage && (
+              <div className="faucet-callout" role="status">
+                <p>{lowBalanceMessage}</p>
+                <div className="faucet-callout-actions">
+                  <button
+                    type="button"
+                    className="btn btn-accent btn-sm"
+                    onClick={() => void handleFaucet()}
+                    disabled={funding}
+                  >
+                    {funding ? 'Sending test XLM…' : 'Get test XLM'}
+                  </button>
+                  <span className="faucet-tag">Testnet only</span>
+                </div>
+              </div>
             )}
 
-            {canLeave && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void runAction('leave')}
-                disabled={busyAction !== null}
-              >
-                {busyAction === 'leave'
-                  ? 'Confirm in Freighter…'
-                  : `Leave & refund ${formatXlm(myMember.state.stake_left)}`}
-              </button>
-            )}
+            <div className="action-buttons">
+              {canJoin && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void runAction('join')}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === 'join'
+                    ? confirmCopy
+                    : `Join circle (lock ${formatXlm(circle.stake)})`}
+                </button>
+              )}
 
-            {canContribute && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void runAction('contribute')}
-                disabled={busyAction !== null}
-              >
-                {busyAction === 'contribute'
-                  ? 'Confirm in Freighter…'
-                  : `Contribute ${formatXlm(circle.contribution)}`}
-              </button>
-            )}
+              {canLeave && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void runAction('leave')}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === 'leave'
+                    ? confirmCopy
+                    : `Leave & refund ${formatXlm(myMember.state.stake_left)}`}
+                </button>
+              )}
 
-            {canSettleNow && (
-              <button
-                type="button"
-                className="btn btn-accent"
-                onClick={() => void runAction('settle')}
-                disabled={busyAction !== null}
-              >
-                {busyAction === 'settle'
-                  ? 'Confirm in Freighter…'
-                  : `Settle round ${(roundInfo?.round ?? 0) + 1}`}
-              </button>
-            )}
+              {canContribute && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void runAction('contribute')}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === 'contribute'
+                    ? confirmCopy
+                    : `Contribute ${formatXlm(circle.contribution)}`}
+                </button>
+              )}
 
-            {canClaim && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void runAction('claim')}
-                disabled={busyAction !== null}
-              >
-                {busyAction === 'claim'
-                  ? 'Confirm in Freighter…'
-                  : `Claim payout (${formatXlm(myMember.state.claimable)})`}
-              </button>
-            )}
+              {canSettleNow && (
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  onClick={() => void runAction('settle')}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === 'settle'
+                    ? settleCopy
+                    : `Settle round ${(roundInfo?.round ?? 0) + 1}`}
+                </button>
+              )}
 
-            {canWithdraw && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void runAction('withdraw')}
-                disabled={busyAction !== null}
-              >
-                {busyAction === 'withdraw'
-                  ? 'Confirm in Freighter…'
-                  : `Withdraw stake (${formatXlm(myMember.state.stake_left)})`}
-              </button>
-            )}
+              {canClaim && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void runAction('claim')}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === 'claim'
+                    ? confirmCopy
+                    : `Claim payout (${formatXlm(myMember.state.claimable)})`}
+                </button>
+              )}
+
+              {canWithdraw && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void runAction('withdraw')}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === 'withdraw'
+                    ? confirmCopy
+                    : `Withdraw stake (${formatXlm(myMember.state.stake_left)})`}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </section>

@@ -7,10 +7,20 @@ import {
   validateAjoSponsorPayload,
 } from './_lib/sponsor-core.js';
 
-const RATE_LIMIT_MAX = Number(process.env.SPONSOR_RATE_LIMIT_MAX || 12);
+const RATE_LIMIT_MAX = Number(process.env.SPONSOR_RATE_LIMIT_MAX || 20);
 const RATE_LIMIT_WINDOW_MS = Number(process.env.SPONSOR_RATE_LIMIT_WINDOW_MS || 10 * 60 * 1000);
 
+// Stricter limit for create_circle: 3 per address per hour.
+const CREATE_CIRCLE_LIMIT_MAX = Number(process.env.CREATE_CIRCLE_RATE_LIMIT_MAX || 3);
+const CREATE_CIRCLE_LIMIT_WINDOW_MS = Number(
+  process.env.CREATE_CIRCLE_RATE_LIMIT_WINDOW_MS || 60 * 60 * 1000
+);
+
 const addressLimiter = new SlidingWindowLimiter(RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
+const createCircleLimiter = new SlidingWindowLimiter(
+  CREATE_CIRCLE_LIMIT_MAX,
+  CREATE_CIRCLE_LIMIT_WINDOW_MS
+);
 const ipLimiter = new SlidingWindowLimiter(RATE_LIMIT_MAX * 2, RATE_LIMIT_WINDOW_MS);
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -26,8 +36,12 @@ function sendJson(res, status, payload, extraHeaders = {}) {
 export function createSponsorHandler(options = {}) {
   const addrLimit =
     options.addressLimiter ?? new SlidingWindowLimiter(RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
+  const createLimit =
+    options.createCircleLimiter ??
+    new SlidingWindowLimiter(CREATE_CIRCLE_LIMIT_MAX, CREATE_CIRCLE_LIMIT_WINDOW_MS);
   const ipLimit =
     options.ipLimiter ?? new SlidingWindowLimiter(RATE_LIMIT_MAX * 2, RATE_LIMIT_WINDOW_MS);
+  const submitFn = options.submitSponsoredHostFunction ?? submitSponsoredHostFunction;
 
   return async function sponsorHandler(req, res) {
     if (req.method === 'OPTIONS') {
@@ -61,41 +75,67 @@ export function createSponsorHandler(options = {}) {
       });
     }
 
-    const addrCheck = addrLimit.check(validation.memberAddress);
-    if (!addrCheck.allowed) {
-      return sendJson(
-        res,
-        429,
-        {
-          success: false,
-          error: `Rate limit exceeded for address ${validation.memberAddress}. Try again in ${addrCheck.retryAfterSec}s.`,
-          errorCode: 'RATE_LIMITED',
-        },
-        { 'Retry-After': String(addrCheck.retryAfterSec) }
-      );
+    const clientIp = getClientIp(req);
+
+    // Stricter create_circle limit: 3 per address per hour.
+    if (validation.fnName === 'create_circle' && validation.memberAddress) {
+      const createCheck = createLimit.check(validation.memberAddress);
+      if (!createCheck.allowed) {
+        return sendJson(
+          res,
+          429,
+          {
+            success: false,
+            error: `Circle creation rate limit reached (max ${createLimit.maxRequests} per hour). Try again in ${createCheck.retryAfterSec}s.`,
+            errorCode: 'RATE_LIMITED',
+            retryAfterSec: createCheck.retryAfterSec,
+          },
+          { 'Retry-After': String(createCheck.retryAfterSec) }
+        );
+      }
     }
 
-    const ipCheck = ipLimit.check(getClientIp(req));
+    // Standard per-address limit for authenticated calls (and per-IP fallback for settle_round).
+    if (validation.memberAddress) {
+      const addrCheck = addrLimit.check(validation.memberAddress);
+      if (!addrCheck.allowed) {
+        return sendJson(
+          res,
+          429,
+          {
+            success: false,
+            error: `Rate limit exceeded for this account. Try again in ${addrCheck.retryAfterSec}s.`,
+            errorCode: 'RATE_LIMITED',
+            retryAfterSec: addrCheck.retryAfterSec,
+          },
+          { 'Retry-After': String(addrCheck.retryAfterSec) }
+        );
+      }
+    }
+
+    const ipCheck = ipLimit.check(clientIp);
     if (!ipCheck.allowed) {
       return sendJson(
         res,
         429,
         {
           success: false,
-          error: `Rate limit exceeded for this client IP. Try again in ${ipCheck.retryAfterSec}s.`,
+          error: `Too many requests from this network. Try again in ${ipCheck.retryAfterSec}s.`,
           errorCode: 'RATE_LIMITED',
+          retryAfterSec: ipCheck.retryAfterSec,
         },
         { 'Retry-After': String(ipCheck.retryAfterSec) }
       );
     }
 
     try {
-      const result = await submitSponsoredHostFunction({
+      const result = await submitFn({
         hostFunc: validation.hostFunc,
         decodedAuth: validation.decodedAuth,
         sponsorSecret: cfg.sponsorSecret,
         rpcUrl: cfg.rpcUrl,
         networkPassphrase: cfg.networkPassphrase,
+        tokenContractId: cfg.tokenContractId,
         maxFeeStroops: cfg.maxFeeStroops,
       });
 
@@ -104,6 +144,7 @@ export function createSponsorHandler(options = {}) {
         hash: result.hash,
         status: result.status,
         ledger: result.ledger,
+        returnValueXdr: result.returnValueXdr ?? null,
         function: validation.fnName,
         member: validation.memberAddress,
       });
@@ -121,5 +162,6 @@ export function createSponsorHandler(options = {}) {
 
 export default createSponsorHandler({
   addressLimiter,
+  createCircleLimiter,
   ipLimiter,
 });

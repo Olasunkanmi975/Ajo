@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { WalletConnectButtons } from '../components/WalletConnectButtons';
 import { useToast } from '../context/ToastContext';
 import { useWallet } from '../context/WalletContext';
 import { mapContractErrorMessage } from '../lib/errors';
@@ -41,7 +42,7 @@ const PRESETS: CadencePreset[] = [
 
 export function CreateCirclePage() {
   const navigate = useNavigate();
-  const { wallet, connect } = useWallet();
+  const { wallet, adapter, refreshBalance } = useWallet();
   const { showSuccess, showError } = useToast();
 
   const [maxMembersStr, setMaxMembersStr] = useState('4');
@@ -86,8 +87,8 @@ export function CreateCirclePage() {
     e.preventDefault();
     setFormError(null);
 
-    if (!wallet.connected || !wallet.address) {
-      await connect();
+    if (!wallet.connected || !adapter) {
+      setFormError('Sign in with a passkey or connect Freighter to create a circle.');
       return;
     }
     if (wallet.wrongNetwork) {
@@ -111,23 +112,26 @@ export function CreateCirclePage() {
       return;
     }
     if (!stakeValid || effectiveStakeStroops === null || minStakeStroops === null) {
-      setFormError(`Stake must be at least ${minStakeStroops ? formatXlm(minStakeStroops) : 'the minimum'}.`);
+      setFormError(
+        `Stake must be at least ${minStakeStroops ? formatXlm(minStakeStroops) : 'the minimum'}.`
+      );
       return;
     }
 
     setSubmitting(true);
     try {
-      const { hash, value: circleId } = await createCircleTx(wallet.address, {
+      const { hash, value: circleId } = await createCircleTx(adapter, {
         maxMembers,
         contributionStroops,
         stakeStroops: effectiveStakeStroops,
         periodSecs: BigInt(periodSecs),
         graceSecs: BigInt(graceSecs),
       });
+      void refreshBalance();
       showSuccess(`Circle #${circleId.toString()} created. You can now join it!`, hash);
       navigate(`/circles/${circleId.toString()}`);
     } catch (err) {
-      const msg = mapContractErrorMessage(err);
+      const msg = mapContractErrorMessage(err, { walletKind: wallet.kind });
       setFormError(msg);
       showError(msg);
     } finally {
@@ -143,6 +147,9 @@ export function CreateCirclePage() {
     graceValid &&
     stakeValid &&
     (!wallet.connected || !wallet.wrongNetwork);
+
+  const confirmLabel =
+    wallet.kind === 'passkey' ? 'Confirm with passkey…' : 'Confirm in Freighter…';
 
   return (
     <div className="page-stack narrow">
@@ -305,29 +312,12 @@ export function CreateCirclePage() {
           </div>
         )}
 
-        {!wallet.checking && !wallet.installed && (
-          <div className="inline-notice" role="status">
-            A Stellar wallet is needed to create a circle.{' '}
-            <a href="https://www.freighter.app/" target="_blank" rel="noreferrer">
-              Install Freighter
-            </a>{' '}
-            and switch it to Testnet to sign transactions.
-          </div>
-        )}
-
         <div className="form-actions">
           {!wallet.connected ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void connect()}
-              disabled={!wallet.checking && !wallet.installed}
-            >
-              Connect wallet to continue
-            </button>
+            <WalletConnectButtons />
           ) : (
             <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
-              {submitting ? 'Confirm in Freighter…' : 'Create circle on Testnet'}
+              {submitting ? confirmLabel : 'Create circle on Testnet'}
             </button>
           )}
         </div>

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CircleCard } from '../components/CircleCard';
+import { WalletConnectButtons } from '../components/WalletConnectButtons';
 import { useWallet } from '../context/WalletContext';
 import { mapContractErrorMessage } from '../lib/errors';
 import { fetchMyCircles, type CircleSummary } from '../lib/stellar';
 
 export function MyCirclesPage() {
-  const { wallet, connect } = useWallet();
+  const { wallet } = useWallet();
   const [circles, setCircles] = useState<CircleSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +41,7 @@ export function MyCirclesPage() {
         <div>
           <h1>My circles</h1>
           <p className="section-subtitle">
-            Circles on Stellar Testnet where your connected wallet is a member.
+            Circles on Stellar Testnet where your connected account is a member.
           </p>
         </div>
         {wallet.connected && wallet.address && (
@@ -57,10 +58,8 @@ export function MyCirclesPage() {
 
       {!wallet.connected && (
         <div className="state-box">
-          <p>Connect your Freighter wallet to see the circles you belong to.</p>
-          <button type="button" className="btn btn-primary" onClick={() => void connect()}>
-            Connect Freighter
-          </button>
+          <p>Sign in with a passkey or connect Freighter to see the circles you belong to.</p>
+          <WalletConnectButtons />
         </div>
       )}
 
@@ -86,7 +85,7 @@ export function MyCirclesPage() {
 
       {wallet.connected && !loading && !error && circles.length === 0 && (
         <div className="state-box">
-          <p>Your wallet has not joined any circles yet.</p>
+          <p>Your account has not joined any circles yet.</p>
           <div className="hero-actions">
             <Link to="/" className="btn btn-secondary btn-sm">
               Browse open circles
