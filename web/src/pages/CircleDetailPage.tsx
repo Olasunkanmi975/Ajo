@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { InviteCard } from '../components/InviteCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { useToast } from '../context/ToastContext';
 import { useWallet } from '../context/WalletContext';
@@ -43,6 +44,12 @@ export function CircleDetailPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<ActionKind | null>(null);
+  const [justJoined, setJustJoined] = useState(false);
+
+  // Reset post-join confirmation if navigating to a different circle.
+  useEffect(() => {
+    setJustJoined(false);
+  }, [circleId]);
 
   // Anchor smooth 1-second local countdowns to the latest fetched on-chain ledger timestamp.
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
@@ -117,9 +124,11 @@ export function CircleDetailPage() {
       const addr = wallet.address;
       if (kind === 'join') {
         const res = await joinCircleTx(addr, circleId);
+        setJustJoined(true);
         showSuccess(`Joined circle #${circleId.toString()}.`, res.hash);
       } else if (kind === 'leave') {
         const res = await leaveCircleTx(addr, circleId);
+        setJustJoined(false);
         showSuccess(`Left circle #${circleId.toString()} and received your stake refund.`, res.hash);
       } else if (kind === 'contribute') {
         const res = await contributeTx(addr, circleId);
@@ -350,8 +359,67 @@ export function CircleDetailPage() {
         </section>
       )}
 
+      {circle.status === Status.Open && !wallet.connected && (
+        <section className="panel invite-visitor-banner" role="status">
+          <p>
+            You&apos;ve been invited to this savings circle. Connect Freighter to join. Joining
+            locks <strong>{formatXlm(circle.stake)}</strong>, which you get back at the end minus
+            any missed payments.
+          </p>
+        </section>
+      )}
+
+      {justJoined && isMember && (
+        <section
+          className="panel join-confirm-panel"
+          role="status"
+          aria-labelledby="join-confirm-heading"
+        >
+          <div className="join-confirm-head">
+            <h2 id="join-confirm-heading">
+              You&apos;re in — seat #{myMember.index + 1} confirmed
+            </h2>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setJustJoined(false)}
+              aria-label="Dismiss join confirmation"
+            >
+              Dismiss
+            </button>
+          </div>
+          <ul className="join-next-steps">
+            <li>
+              <strong>What happens next:</strong> Your {formatXlm(circle.stake)} refundable stake is
+              locked in the contract.{' '}
+              {circle.status === Status.Open
+                ? `Share the invite link below so the remaining ${emptySeats} ${emptySeats === 1 ? 'seat fills' : 'seats fill'}.`
+                : 'All seats are filled and the circle is now active.'}
+            </li>
+            <li>
+              <strong>When Round 1 starts:</strong>{' '}
+              {circle.status === Status.Open
+                ? `Round 1 begins automatically as soon as all ${circle.max_members} seats fill.`
+                : 'Round 1 has started — track the countdown above.'}
+            </li>
+            <li>
+              <strong>What to do each round:</strong> Contribute {formatXlm(circle.contribution)}{' '}
+              every round except Round {myMember.index + 1}, when you collect the {formatXlm(pot)}{' '}
+              pot and pay nothing.
+            </li>
+          </ul>
+        </section>
+      )}
+
       <section className="panel actions-panel" aria-labelledby="actions-heading">
-        <h2 id="actions-heading">Available actions</h2>
+        <div className="actions-header">
+          <h2 id="actions-heading">Available actions</h2>
+          {wallet.connected && isMember && (
+            <span className="seat-status-pill" role="status">
+              You&apos;re in seat #{myMember.index + 1}
+            </span>
+          )}
+        </div>
 
         {!wallet.connected ? (
           <div className="action-disconnected">
@@ -510,6 +578,15 @@ export function CircleDetailPage() {
           </div>
         )}
       </section>
+
+      {circle.status === Status.Open && (
+        <InviteCard
+          circleId={data.id}
+          seatsLeft={emptySeats}
+          contributionLabel={formatXlm(circle.contribution)}
+          stakeLabel={formatXlm(circle.stake)}
+        />
+      )}
 
       <section className="panel" aria-labelledby="members-heading">
         <h2 id="members-heading">Members in payout order</h2>
