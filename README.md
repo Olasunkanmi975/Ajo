@@ -6,7 +6,7 @@ Non-custodial rotating savings circles (ajo / esusu / susu) on Stellar Soroban, 
 
 Built during Stellar Hacks: Full Orbit (December 2026). Repository history starts on 16 Dec 2026.
 
-- **Demo video:** *(link coming soon)*
+- **Demo video:** [Download & watch Ajo 2-minute demo (MP4, 10.3 MB)](https://github.com/Olasunkanmi975/Ajo/raw/main/docs/demo/ajo-demo.mp4) · [View in repo](docs/demo/ajo-demo.mp4)
 
 ## Screenshots
 
