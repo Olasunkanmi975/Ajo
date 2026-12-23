@@ -40,6 +40,7 @@ const DEFAULT_FUND_AMOUNT_XLM = 100;
 const STROOPS_PER_XLM = 10_000_000n;
 const MIN_SPONSOR_RESERVE_STROOPS = 10_000_000n; // 1 XLM minimum reserve buffer
 const SIMULATION_RETRIES = 4;
+const MAX_BAD_SEQ_RETRIES = 3;
 
 const READ_SOURCE = new Account(
   'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF',
@@ -48,8 +49,8 @@ const READ_SOURCE = new Account(
 
 /**
  * Simple in-memory sliding-window rate limiter.
- * Effective per warm serverless instance (and in local tests); for multi-region
- * production scale this would move to Upstash Redis / Vercel KV.
+ * Best-effort per warm serverless instance (resets on cold starts and is not
+ * shared across parallel instances); production scale requires Redis / Vercel KV.
  */
 export class SlidingWindowLimiter {
   constructor(maxRequests, windowMs) {
@@ -58,18 +59,40 @@ export class SlidingWindowLimiter {
     this.buckets = new Map();
   }
 
-  check(key, now = Date.now()) {
+  /**
+   * Check whether `key` currently has capacity without consuming a slot.
+   */
+  peek(key, now = Date.now()) {
     const cutoff = now - this.windowMs;
     const prev = this.buckets.get(key) ?? [];
     const recent = prev.filter((ts) => ts > cutoff);
 
+    if (recent.length === 0) {
+      this.buckets.delete(key);
+    } else {
+      this.buckets.set(key, recent);
+    }
+
     if (recent.length >= this.maxRequests) {
       const oldest = recent[0];
       const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000));
-      this.buckets.set(key, recent);
       return { allowed: false, remaining: 0, retryAfterSec };
     }
 
+    return {
+      allowed: true,
+      remaining: Math.max(0, this.maxRequests - recent.length),
+      retryAfterSec: 0,
+    };
+  }
+
+  /**
+   * Record one consumed slot for `key`.
+   */
+  record(key, now = Date.now()) {
+    const cutoff = now - this.windowMs;
+    const prev = this.buckets.get(key) ?? [];
+    const recent = prev.filter((ts) => ts > cutoff);
     recent.push(now);
     this.buckets.set(key, recent);
 
@@ -82,8 +105,22 @@ export class SlidingWindowLimiter {
     }
 
     return {
-      allowed: true,
       remaining: Math.max(0, this.maxRequests - recent.length),
+    };
+  }
+
+  /**
+   * Check capacity and consume a slot atomically if allowed.
+   */
+  check(key, now = Date.now()) {
+    const status = this.peek(key, now);
+    if (!status.allowed) {
+      return status;
+    }
+    const { remaining } = this.record(key, now);
+    return {
+      allowed: true,
+      remaining,
       retryAfterSec: 0,
     };
   }
@@ -91,7 +128,8 @@ export class SlidingWindowLimiter {
 
 export function getServerConfig(env = process.env) {
   const sponsorSecret = (env.SPONSOR_SECRET_KEY || '').trim();
-  const faucetSecret = (env.FAUCET_SECRET_KEY || sponsorSecret).trim();
+  // Never fall back faucetSecret to sponsorSecret so the faucet cannot drain the fee sponsor.
+  const faucetSecret = (env.FAUCET_SECRET_KEY || '').trim();
   const ajoContractId = (env.AJO_CONTRACT_ID || env.VITE_AJO_CONTRACT_ID || '').trim();
   const tokenContractId = (
     env.TOKEN_CONTRACT_ID ||
@@ -136,16 +174,31 @@ export function getServerConfig(env = process.env) {
   };
 }
 
+function readFirstHeaderValue(headers, name) {
+  const raw = headers?.[name];
+  if (Array.isArray(raw)) {
+    const first = raw.find((item) => typeof item === 'string' && item.trim());
+    return first ? first.split(',')[0].trim() : null;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.split(',')[0].trim();
+  }
+  return null;
+}
+
+/**
+ * Extract client IP preferring Vercel's `x-vercel-forwarded-for` header,
+ * falling back to `x-forwarded-for`, `x-real-ip`, and `socket.remoteAddress`.
+ */
 export function getClientIp(req) {
-  const forwarded = req?.headers?.['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
-  const realIp = req?.headers?.['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) {
-    return realIp.trim();
-  }
-  return req?.socket?.remoteAddress || 'unknown';
+  const headers = req?.headers;
+  return (
+    readFirstHeaderValue(headers, 'x-vercel-forwarded-for') ||
+    readFirstHeaderValue(headers, 'x-forwarded-for') ||
+    readFirstHeaderValue(headers, 'x-real-ip') ||
+    req?.socket?.remoteAddress ||
+    'unknown'
+  );
 }
 
 export async function parseJsonBody(req, maxBytes = 64 * 1024) {
@@ -185,10 +238,19 @@ function extractAddressCredentials(credentials) {
  * `withdraw_stake`, `settle_round`, `create_circle`) on the configured Ajo
  * contract ID, with Address/AddressV2 auth matching the acting user (or empty
  * auth for permissionless `settle_round`), and NEVER SourceAccount credentials.
+ * For `create_circle`, also requires the `token` argument to equal
+ * `allowedTokenContractId` (the configured native XLM SAC).
  */
-export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
+export function validateAjoSponsorPayload(
+  { func, auth },
+  allowedContractId,
+  allowedTokenContractId = DEFAULT_TOKEN_CONTRACT_ID
+) {
   if (!allowedContractId || !StrKey.isValidContract(allowedContractId)) {
     return { ok: false, status: 500, error: 'Server missing valid AJO_CONTRACT_ID configuration' };
+  }
+  if (!allowedTokenContractId || !StrKey.isValidContract(allowedTokenContractId)) {
+    return { ok: false, status: 500, error: 'Server missing valid TOKEN_CONTRACT_ID configuration' };
   }
   if (typeof func !== 'string' || !func.trim()) {
     return { ok: false, status: 400, error: 'Missing base64 HostFunction in "func"' };
@@ -271,6 +333,14 @@ export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
         status: 400,
         error:
           'Invalid arguments for "create_circle": expected (creator, token, max_members, contribution, stake, period_secs, grace_secs)',
+      };
+    }
+    const tokenAddress = Address.fromScVal(args[1]).toString();
+    if (tokenAddress !== allowedTokenContractId) {
+      return {
+        ok: false,
+        status: 403,
+        error: `Refused token contract ${tokenAddress}: create_circle only allows the configured native XLM token`,
       };
     }
     actorAddress = Address.fromScVal(args[0]).toString();
@@ -371,7 +441,11 @@ export function validateAjoSponsorPayload({ func, auth }, allowedContractId) {
 
 /**
  * Strictly validates that `{ func, auth }` deploys ONLY an OpenZeppelin passkey
- * smart account with the pinned WASM hash and pinned WebAuthn verifier contract.
+ * smart account with:
+ *  - the pinned WASM hash
+ *  - exactly 2 constructor arguments:
+ *    - arg[0] (`signers`): 1-2 `External(allowedWebauthnVerifier, keyData)` signers
+ *    - arg[1] (`policies`): an EMPTY `scvMap` (prevents arbitrary constructor `policy.install` calls)
  */
 export function validateSmartAccountDeployPayload(
   { func, auth },
@@ -418,9 +492,14 @@ export function validateSmartAccountDeployPayload(
   }
 
   const ctorArgs = createV2.constructorArgs || [];
-  if (ctorArgs.length < 1) {
-    return { ok: false, status: 400, error: 'Missing smart account constructor args' };
+  if (ctorArgs.length !== 2) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Refused: expected exactly 2 smart account constructor args (got ${ctorArgs.length})`,
+    };
   }
+
   try {
     const signersNative = scValToNative(ctorArgs[0]);
     if (!Array.isArray(signersNative) || signersNative.length === 0 || signersNative.length > 2) {
@@ -441,6 +520,17 @@ export function validateSmartAccountDeployPayload(
     }
   } catch {
     return { ok: false, status: 400, error: 'Could not decode smart account constructor signers' };
+  }
+
+  // Pin constructor arg[1] (`policies: Map<Address, Val>`) to an empty ScMap so
+  // deployment cannot invoke `install()` on arbitrary policy contracts.
+  const policiesArg = ctorArgs[1];
+  if (policiesArg.type !== 'scvMap' || (policiesArg.map?.length ?? 0) !== 0) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Refused: smart account deployment must have an empty constructor policies map',
+    };
   }
 
   let entry;
@@ -499,7 +589,11 @@ export async function verifySmartAccountWasmHash({
   rpcUrl,
   rpcServer,
 }) {
-  if (!contractAddress || typeof contractAddress !== 'string' || !StrKey.isValidContract(contractAddress)) {
+  if (
+    !contractAddress ||
+    typeof contractAddress !== 'string' ||
+    !StrKey.isValidContract(contractAddress)
+  ) {
     return {
       ok: false,
       status: 400,
@@ -576,6 +670,13 @@ function isInsufficientBalanceError(message) {
   );
 }
 
+function isBadSequenceError(sendResult) {
+  const code = sendResult?.errorResult?.result?.type;
+  if (code === 'txBadSeq') return true;
+  const raw = String(sendResult?.errorResult || sendResult?.error || '').toLowerCase();
+  return raw.includes('tx_bad_seq') || raw.includes('txbadseq') || raw.includes('bad_seq');
+}
+
 async function querySacBalanceStroops(server, tokenContractId, networkPassphrase, address) {
   const tx = new TransactionBuilder(READ_SOURCE, {
     fee: BASE_FEE,
@@ -603,14 +704,14 @@ async function querySacBalanceStroops(server, tokenContractId, networkPassphrase
   return BigInt(scValToNative(sim.result.retval));
 }
 
-async function simulateWithRetry(server, tx) {
+async function simulateWithRetry(server, tx, sleepFn = sleep) {
   let simResponse;
   for (let attempt = 1; attempt <= SIMULATION_RETRIES; attempt += 1) {
     try {
       simResponse = await server.simulateTransaction(tx);
       if (rpc.Api.isSimulationError(simResponse)) {
         if (isTransientRpcError(simResponse.error) && attempt < SIMULATION_RETRIES) {
-          await sleep(1000 * attempt);
+          await sleepFn(1000 * attempt);
           continue;
         }
         throw Object.assign(new Error(`Transaction simulation failed: ${simResponse.error}`), {
@@ -622,7 +723,7 @@ async function simulateWithRetry(server, tx) {
     } catch (err) {
       if (err?.statusCode) throw err;
       if (isTransientRpcError(err?.message) && attempt < SIMULATION_RETRIES) {
-        await sleep(1000 * attempt);
+        await sleepFn(1000 * attempt);
         continue;
       }
       throw Object.assign(new Error(err?.message || 'RPC simulation failed'), {
@@ -637,8 +738,9 @@ async function simulateWithRetry(server, tx) {
 /**
  * Wraps validated `{ hostFunc, decodedAuth }` in a transaction sourced and paid by
  * the dedicated server-side sponsor keypair, simulates with retry, enforces a max
- * fee cap, detects sponsor-out-of-funds cleanly, signs, submits, and polls until
- * finalized.
+ * fee cap, detects sponsor-out-of-funds cleanly, retries up to 3 times on
+ * `txBadSeq` (refetching the sponsor account, rebuilding, and re-simulating with
+ * a short jittered delay), signs, submits, and polls until finalized.
  */
 export async function submitSponsoredHostFunction({
   hostFunc,
@@ -648,81 +750,120 @@ export async function submitSponsoredHostFunction({
   networkPassphrase,
   tokenContractId = DEFAULT_TOKEN_CONTRACT_ID,
   maxFeeStroops = DEFAULT_MAX_FEE_STROOPS,
+  rpcServer,
+  sleepFn = sleep,
+  randomFn = Math.random,
 }) {
   if (!sponsorSecret || !StrKey.isValidEd25519SecretSeed(sponsorSecret)) {
-    throw Object.assign(new Error('Server missing valid SPONSOR_SECRET_KEY configuration'), {
-      statusCode: 500,
-      errorCode: 'SERVER_MISCONFIGURED',
-    });
+    console.error('[sponsor] SPONSOR_SECRET_KEY is missing or invalid');
+    throw Object.assign(
+      new Error('Server misconfigured: SPONSOR_SECRET_KEY is missing or invalid.'),
+      {
+        statusCode: 500,
+        errorCode: 'SERVER_MISCONFIGURED',
+      }
+    );
   }
 
   const sponsorKeypair = Keypair.fromSecret(sponsorSecret);
-  const server = new rpc.Server(rpcUrl);
+  const server = rpcServer ?? new rpc.Server(rpcUrl);
 
-  let sourceAccount;
-  try {
-    sourceAccount = await server.getAccount(sponsorKeypair.publicKey());
-  } catch (err) {
-    const msg = String(err?.message || '').toLowerCase();
-    if (msg.includes('not found') || msg.includes('404')) {
+  let sendResult;
+  let totalFee = 0n;
+
+  for (let seqAttempt = 0; seqAttempt <= MAX_BAD_SEQ_RETRIES; seqAttempt += 1) {
+    let sourceAccount;
+    try {
+      sourceAccount = await server.getAccount(sponsorKeypair.publicKey());
+    } catch (err) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (msg.includes('not found') || msg.includes('404')) {
+        console.error(
+          `[sponsor] sponsor account not found on testnet (${sponsorKeypair.publicKey()})`
+        );
+        throw Object.assign(
+          new Error(
+            'The testnet fee sponsor account is not funded right now. Try again later or use Freighter.'
+          ),
+          { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+        );
+      }
       throw Object.assign(
-        new Error('The testnet fee sponsor account is not funded right now. Try again later or use Freighter.'),
-        { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+        new Error('Could not reach Stellar Testnet RPC. Check your connection and try again.'),
+        { statusCode: 502, errorCode: 'NETWORK_ERROR' }
       );
     }
-    throw Object.assign(
-      new Error('Could not reach Stellar Testnet RPC. Check your connection and try again.'),
-      { statusCode: 502, errorCode: 'NETWORK_ERROR' }
-    );
-  }
 
-  const tx = new TransactionBuilder(sourceAccount, {
-    fee: BASE_FEE,
-    networkPassphrase,
-  })
-    .addOperation(
-      Operation.invokeHostFunction({
-        func: hostFunc,
-        auth: decodedAuth,
-      })
-    )
-    .setTimeout(60)
-    .build();
+    const tx = new TransactionBuilder(sourceAccount, {
+      fee: BASE_FEE,
+      networkPassphrase,
+    })
+      .addOperation(
+        Operation.invokeHostFunction({
+          func: hostFunc,
+          auth: decodedAuth,
+        })
+      )
+      .setTimeout(60)
+      .build();
 
-  const simResponse = await simulateWithRetry(server, tx);
-  const assembled = rpc.assembleTransaction(tx, simResponse).build();
-  const totalFee = BigInt(assembled.fee);
-  if (totalFee > maxFeeStroops) {
-    throw Object.assign(
-      new Error(`Refused: simulated fee (${totalFee} stroops) exceeds sponsor cap`),
-      { statusCode: 403, errorCode: 'FEE_LIMIT_EXCEEDED' }
-    );
-  }
+    const simResponse = await simulateWithRetry(server, tx, sleepFn);
+    const assembled = rpc.assembleTransaction(tx, simResponse).build();
+    totalFee = BigInt(assembled.fee);
+    if (totalFee > maxFeeStroops) {
+      throw Object.assign(
+        new Error(`Refused: simulated fee (${totalFee} stroops) exceeds sponsor cap`),
+        { statusCode: 403, errorCode: 'FEE_LIMIT_EXCEEDED' }
+      );
+    }
 
-  // Check whether sponsor has enough spendable XLM before submitting so out-of-funds is unambiguous.
-  const sponsorBalance = await querySacBalanceStroops(
-    server,
-    tokenContractId,
-    networkPassphrase,
-    sponsorKeypair.publicKey()
-  ).catch(() => null);
-  if (sponsorBalance !== null && sponsorBalance < totalFee + MIN_SPONSOR_RESERVE_STROOPS) {
-    throw Object.assign(
-      new Error(
-        'The testnet fee sponsor is temporarily out of XLM. Try again later or switch to Freighter.'
-      ),
-      { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
-    );
-  }
+    // Check sponsor spendable XLM on the initial attempt so out-of-funds is unambiguous.
+    if (seqAttempt === 0) {
+      const sponsorBalance = await querySacBalanceStroops(
+        server,
+        tokenContractId,
+        networkPassphrase,
+        sponsorKeypair.publicKey()
+      ).catch(() => null);
+      if (sponsorBalance !== null && sponsorBalance < totalFee + MIN_SPONSOR_RESERVE_STROOPS) {
+        console.error(
+          `[sponsor] sponsor balance too low (have ${Number(sponsorBalance) / 1e7} XLM, need ${Number(totalFee + MIN_SPONSOR_RESERVE_STROOPS) / 1e7} XLM) for ${sponsorKeypair.publicKey()}`
+        );
+        throw Object.assign(
+          new Error(
+            'The testnet fee sponsor is temporarily out of XLM. Try again later or switch to Freighter.'
+          ),
+          { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
+        );
+      }
+    }
 
-  assembled.sign(sponsorKeypair);
+    assembled.sign(sponsorKeypair);
+    sendResult = await server.sendTransaction(assembled);
 
-  const sendResult = await server.sendTransaction(assembled);
-  if (sendResult.status === 'ERROR') {
+    if (sendResult.status !== 'ERROR') {
+      break;
+    }
+
+    if (isBadSequenceError(sendResult)) {
+      if (seqAttempt < MAX_BAD_SEQ_RETRIES) {
+        const delayMs = 250 * (seqAttempt + 1) + Math.floor(randomFn() * 250);
+        await sleepFn(delayMs);
+        continue;
+      }
+      throw Object.assign(
+        new Error('The sponsor service is busy with concurrent transactions. Please try again.'),
+        { statusCode: 409, errorCode: 'BAD_SEQUENCE' }
+      );
+    }
+
     let errorDetail = 'Transaction submission failed';
     try {
       const code = sendResult.errorResult?.result?.type;
       if (code && isInsufficientBalanceError(code)) {
+        console.error(
+          `[sponsor] sponsor tx rejected with insufficient balance (${sponsorKeypair.publicKey()})`
+        );
         throw Object.assign(
           new Error(
             'The testnet fee sponsor is temporarily out of XLM. Try again later or switch to Freighter.'
@@ -768,7 +909,8 @@ export async function submitSponsoredHostFunction({
 
 /**
  * Transfers `amountStroops` of testnet XLM via the native XLM SAC from the
- * server-side faucet/sponsor account to a verified passkey smart account `C...`.
+ * dedicated server-side faucet account (`FAUCET_SECRET_KEY`) to a verified
+ * passkey smart account `C...`.
  */
 export async function fundSmartAccountWithXlm({
   recipientContractId,
@@ -778,23 +920,30 @@ export async function fundSmartAccountWithXlm({
   rpcUrl,
   networkPassphrase,
   maxFeeStroops = DEFAULT_MAX_FEE_STROOPS,
+  rpcServer,
+  sleepFn = sleep,
 }) {
   if (!faucetSecret || !StrKey.isValidEd25519SecretSeed(faucetSecret)) {
+    console.error(
+      '[fund-account] FAUCET_SECRET_KEY is missing or not a valid Stellar Ed25519 secret seed'
+    );
     throw Object.assign(
-      new Error('Server missing valid FAUCET_SECRET_KEY / SPONSOR_SECRET_KEY configuration'),
+      new Error('Server misconfigured: FAUCET_SECRET_KEY is missing or invalid.'),
       { statusCode: 500, errorCode: 'SERVER_MISCONFIGURED' }
     );
   }
 
   const funderKeypair = Keypair.fromSecret(faucetSecret);
-  const server = new rpc.Server(rpcUrl);
+  const funderPub = funderKeypair.publicKey();
+  const server = rpcServer ?? new rpc.Server(rpcUrl);
 
   let sourceAccount;
   try {
-    sourceAccount = await server.getAccount(funderKeypair.publicKey());
+    sourceAccount = await server.getAccount(funderPub);
   } catch (err) {
     const msg = String(err?.message || '').toLowerCase();
     if (msg.includes('not found') || msg.includes('404')) {
+      console.error(`[fund-account] faucet account not found (${funderPub})`);
       throw Object.assign(
         new Error('The testnet faucet account is not funded right now. Try again later.'),
         { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
@@ -810,13 +959,14 @@ export async function fundSmartAccountWithXlm({
     server,
     tokenContractId,
     networkPassphrase,
-    funderKeypair.publicKey()
+    funderPub
   ).catch(() => null);
 
-  if (
-    funderBalance !== null &&
-    funderBalance < amountStroops + maxFeeStroops + MIN_SPONSOR_RESERVE_STROOPS
-  ) {
+  const neededStroops = amountStroops + maxFeeStroops + MIN_SPONSOR_RESERVE_STROOPS;
+  if (funderBalance !== null && funderBalance < neededStroops) {
+    console.error(
+      `[fund-account] faucet balance too low (have ${Number(funderBalance) / 1e7} XLM, need ${Number(neededStroops) / 1e7} XLM)`
+    );
     throw Object.assign(
       new Error('The testnet XLM faucet is temporarily out of funds. Try again later.'),
       { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }
@@ -828,7 +978,7 @@ export async function fundSmartAccountWithXlm({
       contractAddress: Address.fromString(tokenContractId).toScAddress(),
       functionName: 'transfer',
       args: [
-        Address.fromString(funderKeypair.publicKey()).toScVal(),
+        Address.fromString(funderPub).toScVal(),
         Address.fromString(recipientContractId).toScVal(),
         nativeToScVal(amountStroops, { type: 'i128' }),
       ],
@@ -850,9 +1000,12 @@ export async function fundSmartAccountWithXlm({
 
   let simResponse;
   try {
-    simResponse = await simulateWithRetry(server, tx);
+    simResponse = await simulateWithRetry(server, tx, sleepFn);
   } catch (err) {
     if (isInsufficientBalanceError(err?.message)) {
+      console.error(
+        `[fund-account] faucet balance too low (have ${funderBalance !== null ? `${Number(funderBalance) / 1e7} XLM` : 'unknown'}, need ${Number(neededStroops) / 1e7} XLM)`
+      );
       throw Object.assign(
         new Error('The testnet XLM faucet is temporarily out of funds. Try again later.'),
         { statusCode: 503, errorCode: 'SPONSOR_OUT_OF_FUNDS' }

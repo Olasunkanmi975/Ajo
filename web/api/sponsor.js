@@ -66,7 +66,7 @@ export function createSponsorHandler(options = {}) {
       });
     }
 
-    const validation = validateAjoSponsorPayload(body, cfg.ajoContractId);
+    const validation = validateAjoSponsorPayload(body, cfg.ajoContractId, cfg.tokenContractId);
     if (!validation.ok) {
       return sendJson(res, validation.status, {
         success: false,

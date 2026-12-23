@@ -45,6 +45,18 @@ export function createFundAccountHandler(options = {}) {
 
     const cfg = getServerConfig(options.env ?? process.env);
 
+    // Fail fast if FAUCET_SECRET_KEY is missing or invalid (never fall back to SPONSOR_SECRET_KEY).
+    if (!cfg.faucetSecret || !StrKey.isValidEd25519SecretSeed(cfg.faucetSecret)) {
+      console.error(
+        '[fund-account] FAUCET_SECRET_KEY is missing or not a valid Stellar Ed25519 secret seed'
+      );
+      return sendJson(res, 500, {
+        success: false,
+        error: 'Server misconfigured: FAUCET_SECRET_KEY is missing or invalid.',
+        errorCode: 'SERVER_MISCONFIGURED',
+      });
+    }
+
     let body;
     try {
       body = await parseJsonBody(req);
@@ -74,12 +86,17 @@ export function createFundAccountHandler(options = {}) {
     }
 
     if (inFlightAddresses.has(address)) {
-      return sendJson(res, 429, {
-        success: false,
-        error: 'A test XLM transfer for this account is already in progress. Wait a few seconds.',
-        errorCode: 'RATE_LIMITED',
-        retryAfterSec: 15,
-      }, { 'Retry-After': '15' });
+      return sendJson(
+        res,
+        429,
+        {
+          success: false,
+          error: 'A test XLM transfer for this account is already in progress. Wait a few seconds.',
+          errorCode: 'RATE_LIMITED',
+          retryAfterSec: 15,
+        },
+        { 'Retry-After': '15' }
+      );
     }
 
     // Verify on-chain that the target contract runs the pinned OpenZeppelin smart-account WASM.
@@ -96,8 +113,9 @@ export function createFundAccountHandler(options = {}) {
       });
     }
 
-    // Per-IP daily cap checked after WASM verification so invalid probes don't get treated as funded.
-    const ipCheck = ipDailyLimiter.check(getClientIp(req));
+    // Peek per-IP daily cap before transfer; record the slot ONLY after a successful transfer.
+    const clientIp = getClientIp(req);
+    const ipCheck = ipDailyLimiter.peek(clientIp);
     if (!ipCheck.allowed) {
       return sendJson(
         res,
@@ -125,6 +143,7 @@ export function createFundAccountHandler(options = {}) {
       });
 
       fundedAddresses.add(address);
+      ipDailyLimiter.record(clientIp);
 
       return sendJson(res, 200, {
         success: true,
