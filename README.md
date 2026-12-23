@@ -4,6 +4,8 @@
 
 Non-custodial rotating savings circles (ajo / esusu / susu) on Stellar Soroban, where locked collateral stakes guarantee every round recipient is paid in full.
 
+Built during Stellar Hacks: Full Orbit (December 2026). Repository history starts on 16 Dec 2026.
+
 - **Demo video:** *(link coming soon)*
 
 ## Screenshots
@@ -34,7 +36,13 @@ Ajo removes the trust requirement by moving the rules, escrow, and collateral in
    - Member `#3` (`demo-3`) shows **Missed: 1** (deliberately skipped Round 2 and was covered automatically from their locked stake); all other members show **Missed: 0**.
    - Every recipient received the full `30 XLM` pot, all remaining stakes were withdrawn (`Stake left: 0 XLM`), and every transaction link is logged in [docs/DEMO_RUN.md](docs/DEMO_RUN.md).
 
-**c) Optional hands-on test (~8 minutes, two Freighter Testnet accounts):**
+**c) Extension-free hands-on try (~2 minutes, passkey + free fees, no wallet needed):**
+1. On the live site (desktop or phone browser), tap **Continue with passkey (testnet)** and approve Face ID / Touch ID / fingerprint. *Expected:* a smart account (`C...`) is deployed on Stellar Testnet with free fees and the header displays `Passkey C...` plus a `Balance: 0 XLM` bar.
+2. Tap **Get test XLM** (*Testnet only*). *Expected:* your passkey account receives `100 XLM` on Testnet and the balance updates automatically.
+3. Open **Create**, set **Members = `2`**, **Contribution = `10` XLM**, pick the **"1 min test"** preset (`60s` round, `30s` grace), and tap **Create circle on Testnet** (then optionally join Seat `#1`). *Expected:* you land on the live **Open** circle page with **0 XLM** spent on network fees and an **Invite members** link.
+4. *Note:* You can try all of these steps alone; completing a full circle requires a second member (another device/passkey, Freighter account, or `npm run demo:member`) to fill Seat `#2` and activate Round 1. Completed [Circle #1](https://web-peach-zeta-87.vercel.app/circles/1) shows the full settled lifecycle, including a covered missed payment, payout claims, and stake withdrawals.
+
+**d) Full hands-on circle with Freighter (~8 minutes, two Freighter Testnet accounts):**
 1. Install [Freighter](https://www.freighter.app/), switch the extension network to **Testnet**, and create two Testnet accounts (Account A and Account B), funding each with the **Friendbot** button inside Freighter. *Expected:* both accounts have `10,000 XLM` on Testnet and the app header shows your connected `G...` address with a green dot.
 2. On **Create**, enter **Members = `2`**, **Contribution = `10` XLM**, select the **"1 min test"** preset (`60s` round, `30s` grace), confirm required stake shows **`10 XLM`**, and click **Create circle on Testnet**. *Expected:* Freighter prompts to sign, a green toast appears with a Stellar Expert tx link, and you land on the new **Open** circle page.
 3. Click **Join circle (lock 10 XLM)** as Account A. *Expected:* Account A appears in Seat `#1` (`1 / 2` members, Status stays **Open**, **Leave & refund 10 XLM** is visible).
@@ -51,7 +59,7 @@ Ajo removes the trust requirement by moving the rules, escrow, and collateral in
 1. A group of `N` members (`2` to `30`) agrees on a fixed per-round **contribution**, a **round period**, and a **grace window**.
 2. Every member locks a refundable collateral **stake** up front when joining (`stake >= contribution * (N - 1)`). Once the `N`-th member joins, the circle activates and **Round 1** begins.
 3. Each round (Round 1 through Round `N`), one member is the **recipient** (in join order) and pays nothing for that round. The other `N - 1` members contribute once each, building a pot of `contribution * (N - 1)`.
-4. **The stake guarantee:** Because every member collects once and pays in at most `N - 1` rounds, `contribution * (N - 1)` is the exact maximum any member can ever owe across the entire circle. If anyone misses a round, `settle_round` automatically covers their contribution from their locked stake after the grace window, so every round's recipient is **always** credited the full pot.
+4. **The stake guarantee:** Because every member collects once and pays in at most `N - 1` rounds, `contribution * (N - 1)` is the exact maximum any member can ever owe across the entire circle. If anyone misses a round, `settle_round` automatically covers their contribution from their locked stake after the grace window, so every round's recipient is **always** credited the full pot (assuming a standard SEP-41 token).
 5. Anyone can call `settle_round` once either everyone has paid and the round period has ended, or the grace window has elapsed.
 6. Recipients pull their credited payout via `claim_payout` (while `Active` or `Completed`), and once all `N` rounds finish, every member withdraws whatever remains of their stake via `withdraw_stake`.
 
@@ -60,7 +68,7 @@ Ajo removes the trust requirement by moving the rules, escrow, and collateral in
 *(Full architecture notes in [docs/DESIGN.md](docs/DESIGN.md).)*
 
 ### Design decisions
-- **Full collateralization (`stake >= contribution * (N - 1)`):** Eliminates insolvency mathematically — even if a member misses every single round, every recipient still receives 100% of the pot. *Trade-off:* higher upfront capital per member.
+- **Full collateralization (`stake >= contribution * (N - 1)`):** Eliminates insolvency mathematically — assuming a standard SEP-41 token, even if a member misses every single round, every recipient still receives 100% of the pot. *Trade-off:* higher upfront capital per member.
 - **Join-order payouts:** Payout order equals join order (`members: Vec<Address>`), keeping MVP rules transparent and deterministic without on-chain randomness.
 - **Pull payments (`claim_payout`):** `settle_round` credits `MemberState.claimable` instead of pushing tokens directly. If a recipient's account cannot receive transfers (for example, a frozen or revoked Stellar trustline), settlement still advances for everyone else and only that recipient's claim is affected.
 - **Relative round windows:** Each round starts when the previous round settles (`round_start`), preventing rushed circles before `round_end` and preventing late settlements from auto-covering subsequent rounds.
@@ -79,7 +87,8 @@ Ajo supports an opt-in **"Continue with passkey (testnet)"** sign-in mode alongs
 
 Important facts and honest limitations:
 - **Transaction fees are sponsored:** Every Ajo action (`create_circle`, `join`, `leave`, `contribute`, `settle_round`, `claim_payout`, `withdraw_stake`) and smart-account deployment has its Stellar network fee paid by a server-side sponsor endpoint (`/api/sponsor`, `/api/deploy-account`) with strict contract/function allowlists and rate limits.
-- **You still need a token balance for stakes and contributions:** Free fees only cover Stellar gas. Joining a circle still locks a refundable stake and each round requires a contribution. Passkey users can tap **Get test XLM** (*Testnet only*) to receive test XLM once per smart account (verified against the pinned smart-account WASM hash and capped per IP per day).
+- **You still need a token balance for stakes and contributions:** Free fees only cover Stellar gas. Joining a circle still locks a refundable stake and each round requires a contribution. Passkey users can tap **Get test XLM** (*Testnet only*) to receive test XLM (verified against the pinned smart-account WASM hash).
+- **Best-effort rate limits:** Both the faucet and sponsor rate limiters (and the funded-address set) are stored in serverless instance memory and are **best-effort** — they reset on cold starts and are not shared across concurrent instances, so the "one drip per account" rule isn't guaranteed.
 - **Testnet only:** Passkey smart accounts created here exist exclusively on Stellar Testnet and hold no real money.
 - **Unaudited SDK:** `smart-account-kit` is currently **unaudited** integration software. Do not use it to secure mainnet funds until a formal audit is complete.
 - **Domain-bound credentials:** WebAuthn passkeys are cryptographically bound to the site's domain (Relying Party ID). A passkey created on one preview or production hostname cannot be used on a different hostname.
@@ -91,7 +100,7 @@ Important facts and honest limitations:
 - Invite-only circles with creator-managed allowlists
 - Automated keeper service that calls `settle_round` and `extend_ttl`
 - Optional verifiable random payout order
-- Passkey login with sponsored fees on Mainnet (Testnet passkey sign-in + sponsored fees are built on branch `spike/passkey`; Mainnet requires audited smart-account contracts, channel-account relayers, and persistent rate limiting)
+- Passkey sign-in with sponsored fees works on testnet; remaining work for mainnet is a security audit of the smart-account tooling, a channel-account pool, and persistent rate limiting
 
 ## Deployed Testnet Contract
 
@@ -127,6 +136,7 @@ Verified against official Stellar releases and Stellar Testnet (Protocol 30):
 - **Stellar CLI (`stellar-cli`)**: `30.1.0`
 - **JS SDK (`@stellar/stellar-sdk`)**: `17.5.0`
 - **Freighter API (`@stellar/freighter-api`)**: `6.0.1`
+- **Smart Account Kit (`smart-account-kit`)**: `0.11.1`
 - **Wasm target**: `wasm32v1-none`
 - **Node.js**: >= 18 (ESM scripts, tested on Node 24)
 
@@ -142,17 +152,18 @@ Verified against official Stellar releases and Stellar Testnet (Protocol 30):
 - Node.js >= 18 and npm
 - [Freighter](https://www.freighter.app/) browser extension switched to **Stellar Testnet** (optional — browsing circles works without a wallet)
 
-## Build & Test Contract
+## Build & Test
 
-The Soroban contract includes **34 unit tests** covering parameter validation, checked arithmetic, balance invariants after every step, relative round windows, pull payments, blocked recipients, 90-day TTL extensions, and a full 30-member all-default stress test.
-
-From the repository root:
-
-```bash
-cargo test
-cargo clippy --all-targets -- -D warnings
-stellar contract build
-```
+- **Contract tests (34 tests):** parameter validation, checked arithmetic, balance invariants after every step, relative round windows, pull payments, blocked recipients, 90-day TTL extensions, and a full 30-member all-default stress test. Run from the repository root:
+  ```bash
+  cargo test
+  cargo clippy --all-targets -- -D warnings
+  stellar contract build
+  ```
+- **API & security tests (37 tests):** sponsor allowlist (all 7 allowed calls, `create_circle` token pinning, all refused payloads), deploy constructor pinning, `txBadSeq` retries, `x-vercel-forwarded-for` client-IP detection, `FAUCET_SECRET_KEY` isolation, WASM hash verification, post-success faucet IP accounting, and rate limits:
+  ```bash
+  cd web && npm run test:api
+  ```
 
 ## Deploy and demo
 
@@ -220,7 +231,12 @@ From a clean clone:
    - `VITE_AJO_TOKEN_ID` = `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
    - `VITE_DEMO_CIRCLE_ID` = `1`
    - `VITE_SITE_URL` *(optional)* = `https://web-peach-zeta-87.vercel.app` (used for Open Graph / Twitter preview links; falls back to `VERCEL_PROJECT_PRODUCTION_URL`)
-4. **Security rule:** Every `VITE_*` variable is bundled into public browser JavaScript. **Never place a secret key, mnemonic, or sponsor private key in any `VITE_` variable.**
+4. Set the following **server-only** environment variables in Vercel (for `/api/deploy-account`, `/api/sponsor`, and `/api/fund-account`; see [.env.example](.env.example)):
+   - `SPONSOR_SECRET_KEY` *(mark as **Sensitive**)*
+   - `FAUCET_SECRET_KEY` *(mark as **Sensitive**)*
+   - `AJO_CONTRACT_ID`
+   - `FUND_AMOUNT_XLM` *(optional)*
+5. **Security rule:** Every `VITE_*` variable is bundled into public browser JavaScript. The server-only variables above **must never carry a `VITE_` prefix**, and no secret key or mnemonic may ever be placed in a `VITE_` variable or committed to git.
 
 ## License
 
