@@ -10,11 +10,14 @@ Built during Stellar Hacks: Full Orbit (December 2026). Repository history start
 
 ## Screenshots
 
-![Ajo home screen on Stellar Testnet showing the stake guarantee, three-step overview, and featured Circle #1](docs/screenshots/home.png)
-*Home screen showing the stake guarantee, three-step overview, and featured Testnet demo circle.*
+![Ajo home screen on Stellar Testnet showing passkey and Freighter sign-in buttons, the stake guarantee, three-step overview, and featured Circle #1](docs/screenshots/home.png)
+*Home screen with extension-free passkey sign-in, Freighter connect, the stake guarantee, three-step overview, and featured Testnet Circle #1.*
 
-![Completed Circle #1 detail page with 4 members, Member #3 showing 1 missed round covered from stake, and all stakes withdrawn](docs/screenshots/demo-circle.png)
-*Completed demo Circle #1 where Seat #3 missed Round 2, their stake covered it automatically, and every recipient collected the full 30 XLM pot.*
+![Open Circle #6 signed in with a passkey smart account showing the 50 XLM balance bar, free-fees label, Join circle button, and Invite members link card](docs/screenshots/open-circle-passkey.png)
+*Open 2-member circle created with a passkey smart account (free fees on testnet), showing the live XLM balance bar, Join action, and shareable invite link.*
+
+![Completed Circle #1 detail page with a funded passkey smart account, test XLM faucet toast with Stellar Expert link, and Member #3 showing 1 missed round covered from stake](docs/screenshots/demo-circle.png)
+*Completed demo Circle #1 (with passkey balance and test XLM faucet confirmation) where Seat #3 missed Round 2, their stake covered it automatically, and every recipient collected the full 30 XLM pot.*
 
 ![Create a savings circle form with 4 members, 10 XLM contribution, 2 min demo preset, and 30 XLM required locked stake](docs/screenshots/create-circle.png)
 *Create circle screen with schedule presets and live required-stake calculation.*
